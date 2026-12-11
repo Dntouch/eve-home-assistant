@@ -231,7 +231,10 @@ class EveChatPanel extends HTMLElement {
   dialog {border:0;padding:.6rem;border-radius:1rem;background:#0b141f; color:#eee;max-width:calc(100vw - 1.2rem);}
   dialog::backdrop {background:#000b;}
   dialog img {display:block;max-width:84vw;max-height:80vh;object-fit:contain;}
-  #imageView button {display:block;margin:.42rem 0 0 auto;}
+  #imageView .image-tools {display:flex;justify-content:flex-end;gap:.45rem;margin-top:.45rem;}
+  #imageView .image-tools a {box-sizing:border-box;border:1px solid var(--edge);
+    background:#152330;border-radius:.9rem;color:inherit;text-decoration:none;}
+  #imageView .image-tools a:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
   #history {position:fixed; box-sizing:border-box; width:min(30rem, calc(100% - 1.4rem)); max-width:100%; max-height:72vh;
     max-height:72dvh; padding:.95rem; border:1px solid var(--edge); border-radius:1.3rem;
     color:inherit; background:#142230;}
@@ -349,8 +352,16 @@ class EveChatPanel extends HTMLElement {
     <p id="emptyHistory" class="empty-history" hidden>Noch keine Chats.</p>
     <ul id="chats" class="chat-list"></ul>
   </dialog>
-  <dialog id="imageView"><img id="fullImage" alt="Bild in Originalansicht">
-    <button id="closeImage" type="button">Schließen</button></dialog>
+  <dialog id="imageView" aria-label="Bildansicht"><img id="fullImage" alt="Bild in Originalansicht">
+    <div class="image-tools">
+      <a id="downloadImage" class="icon" aria-label="Bild herunterladen" title="Bild herunterladen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+      </a>
+      <button id="closeImage" class="icon" type="button" aria-label="Bildansicht schließen" title="Bildansicht schließen" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+  </dialog>
 </main>
   <figure id="brainView" aria-label="EVEs Brain-Avatar" hidden>
     <canvas id="brainCanvas" role="img" aria-label="EVEs vernetzte Erinnerungen ohne Inhalte"></canvas>
@@ -437,7 +448,12 @@ class EveChatPanel extends HTMLElement {
     this.$("photoCamera").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("camera").click(); };
     for (const id of ["files","camera"]) this.$(id).onchange = ev => this.addPhotos(ev.currentTarget);
     this.$("closeImage").onclick = () => this.$("imageView").close();
-    this.$("imageView").addEventListener("close", () => this.$("fullImage").removeAttribute("src"));
+    this.$("imageView").addEventListener("close", () => {
+      if (this.$("imageView").open) return;
+      this.$("fullImage").removeAttribute("src");
+      this.$("downloadImage").removeAttribute("href");
+      this.$("downloadImage").removeAttribute("download");
+    });
     this._generation = 0;
     this.$("new").onclick = () => this.newChat();
     this.shadowRoot.querySelector("form").onsubmit = (ev) => { ev.preventDefault(); this.send(false); };
@@ -643,6 +659,10 @@ class EveChatPanel extends HTMLElement {
     };
     button.onclick = () => {
       if (!known || this.$("imageView").open) return;
+      const type = SAFE_PHOTO.exec(known)[1].toLowerCase();
+      const download = this.$("downloadImage");
+      download.href = known;
+      download.download = "eve-bild." + (type === "jpeg" ? "jpg" : type);
       this.$("fullImage").src = known;
       this.$("imageView").showModal();
     };
