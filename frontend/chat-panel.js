@@ -358,8 +358,10 @@ class EveChatPanel extends HTMLElement {
     #sidebarDivider:focus-visible {outline:1px solid var(--accent);outline-offset:-2px;}
     #desktopBrand {display:block;padding:.12rem .34rem;}
     #historyToggle {display:none;}
-    main {width:100%;max-width:55rem;}
-    #messages {padding-inline:.25rem 1.15rem;scrollbar-gutter:stable;}
+    main {width:100%;max-width:none;}
+    header,form {box-sizing:border-box; width:100%; max-width:53.3rem; margin-inline:auto;}
+    #messages {margin-inline:-.85rem; padding-inline:2rem; scrollbar-gutter:stable;}
+    #messageFlow {max-width:51.9rem; margin-inline:auto;}
   }
   @media(max-width:600px) {
     #history {inset:auto 0 0; margin:0; width:100vw; border-radius:1.35rem 1.35rem 0 0;
@@ -390,12 +392,12 @@ class EveChatPanel extends HTMLElement {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5v14h14v-8M11 13l1-4 6-6 3 3-6 6-4 1Z"/></svg>
     </button>
   </header>
-  <section id="messages" role="log" aria-label="Unterhaltung"><div id="timeline"></div>
+  <section id="messages" role="log" aria-label="Unterhaltung"><div id="messageFlow"><div id="timeline"></div>
     <div class="typing" id="typing" role="status" aria-label="EVE arbeitet" hidden>
       <span class="badge-eve" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9z"/></svg></span>
       <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
     </div>
-  </section>
+  </div></section>
   <form>
     <p id="status" role="status" aria-live="polite"></p>
     <div id="photos" class="attachments" aria-label="Angehängte Bilder"></div>
