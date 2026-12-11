@@ -18,6 +18,7 @@ _ALLOWED = {
     "create": (),
     "read": ("conversation_id",),
     "send": ("conversation_id", "text", "request_id", "turn_id", "images"),
+    "avatar": (),
     "asset": ("conversation_id", "asset_id", "turn_id", "index"),
     "status": ("conversation_id", "turn_id", "version"),
     "cancel": ("conversation_id", "turn_id"),
@@ -75,6 +76,8 @@ class EveChatView(HomeAssistantView):
             response = await runtime.client.request("POST", "chat", json=payload)
         except EveError:
             return self.json({"error": "EVE konnte die Chat-Anfrage nicht verarbeiten."}, status_code=502)
+        if payload["action"] == "list" and runtime.info.get("chat_panel_avatar") is True:
+            response["avatar_supported"] = True
         if payload["action"] == "list" and runtime.info.get("chat_panel_images") is True:
             response = {**response, "images_supported": True}
         return self.json(response)

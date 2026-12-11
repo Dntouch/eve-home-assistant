@@ -157,3 +157,12 @@ direkte Nachträge während der Ausführung bleiben Text. `read` liefert
 Bildkennungen. `asset` liefert eine Bild-Data-URL für die autorisierte Unterhaltung
 (gespeicherte `asset_id` oder wartende `turn_id` mit Bild-`index`). Der Agent
 prüft die Chatzugehörigkeit, bevor er ein Bild ausliefert.
+
+### Optionaler Brain-Avatar im HA-Chat
+
+`GET /info` meldet `chat_panel_avatar: true`, wenn der EVE-Agent die
+Darstellung unterstützt. Dann kann das HA-Panel über den vorhandenen,
+authentifizierten Chat-Relay die Operation `avatar` abrufen. Sie liefert
+nur pseudonyme Knoten und Kanten, ohne Claim-Texte, Chatverläufe, Quellen
+oder Original-IDs. Der Avatar ist standardmäßig aus und lädt nur, wenn er
+eingeschaltet und die Ansicht aktiv ist.

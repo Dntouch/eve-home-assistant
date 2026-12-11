@@ -226,8 +226,13 @@ class EveChatPanel extends HTMLElement {
   :host {display:block; height:var(--eve-panel-height,100vh); height:var(--eve-panel-height,100dvh);
     container:eve-panel / inline-size; overflow:clip; box-shadow:0 var(--eve-ha-bottom,0px) 0 #0b141f; color:#e7f2fa; background:#0b141f; color-scheme:dark; font-family:var(--primary-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);
     --edge:#263746; --muted:#a9bfce; --accent:#7fe7e0; }
-  .workspace {height:100%; min-width:0;}
+  .workspace {position:relative;height:100%; min-width:0;}
   #desktopHistory,#sidebarDivider,#desktopBrand {display:none;}
+  #brainView {position:absolute;z-index:2;inset:4.7rem .75rem auto auto;width:min(16rem,70cqi);
+    margin:0;padding:.6rem;border:1px solid var(--edge);border-radius:1rem;background:#111e2a;}
+  #brainView figcaption {color:var(--muted);font-size:.77rem;padding:.3rem .4rem;}
+  #brainCanvas {width:100%;height:min(12rem,30dvh);display:block;}
+  #brainToggle[aria-pressed="true"] {color:var(--accent);border-color:#326368;}
   main {min-width:0;box-sizing:border-box; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.68rem;
     max-width:55rem; height:100%; margin:auto;
     padding:.65rem .85rem calc(.75rem + var(--eve-own-bottom,env(safe-area-inset-bottom))); }
@@ -339,6 +344,9 @@ class EveChatPanel extends HTMLElement {
   .empty-history {font-size:.92rem;color:var(--muted);padding:.5rem .3rem;margin:0;}
   @container eve-panel (min-width:832px) {
     .workspace {display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(192px,var(--eve-chat-list-width,252px),min(448px,42cqi)) 12px minmax(0,1fr);}
+    .workspace[data-brain-dock] {grid-template-columns:clamp(192px,var(--eve-chat-list-width,252px),min(448px,42cqi)) 12px minmax(0,1fr) clamp(260px,19cqi,320px);}
+    #brainView {position:static;width:auto;align-self:start;margin:1rem .85rem 0 0;}
+    #brainCanvas {height:13rem;}
     #desktopHistory {box-sizing:border-box;display:flex;flex-direction:column;gap:.45rem;min-height:0;
       padding:.95rem .6rem .75rem .8rem;background:#111e2a;}
     #desktopHistory h2 {margin:.3rem .6rem .45rem;font-size:1rem;}
@@ -375,6 +383,9 @@ class EveChatPanel extends HTMLElement {
       </button>
       <span class="brand-text" id="desktopBrand"><span class="brand-name">EVE</span><span class="chat-name" id="desktopTitle">Neuer Chat</span></span>
     </div>
+    <button class="icon" id="brainToggle" type="button" aria-label="Brain-Avatar" title="Brain-Avatar" aria-pressed="false" aria-controls="brainView" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a4 4 0 0 0-7 2 4 4 0 0 0-1 7 4 4 0 0 0 4 5c2 2 4 1 4-1V5Zm0 0a4 4 0 0 1 7 2 4 4 0 0 1 1 7 4 4 0 0 1-4 5c-2 2-4 1-4-1M7 10l2 2m8-2-2 2"/></svg>
+    </button>
     <button class="icon" type="button" id="new" aria-label="Neuer Chat" title="Neuer Chat">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5v14h14v-8M11 13l1-4 6-6 3 3-6 6-4 1Z"/></svg>
     </button>
@@ -412,6 +423,10 @@ class EveChatPanel extends HTMLElement {
   <dialog id="imageView"><img id="fullImage" alt="Bild in Originalansicht">
     <button id="closeImage" type="button">Schließen</button></dialog>
 </main>
+  <figure id="brainView" aria-label="EVEs Brain-Avatar" hidden>
+    <canvas id="brainCanvas" role="img" aria-label="EVEs vernetzte Erinnerungen ohne Inhalte"></canvas>
+    <figcaption id="brainStatus">Brain-Avatar</figcaption>
+  </figure>
 </div>
 `;
     this.$ = (id) => this.shadowRoot.getElementById(id);
@@ -433,6 +448,14 @@ class EveChatPanel extends HTMLElement {
       }
     }, {root:this.$("messages"), rootMargin:"160px"}) : null;
     this._conversations = [];
+    this._brainEnabled = false;
+    this._brainVisible = false;
+    this._brainGeneration = 0;
+    this._brainVisibilityChange = () => this.updateBrain();
+    this.$("brainToggle").onclick = () => {
+      this._brainEnabled = !this._brainEnabled;
+      this.updateBrain();
+    };
     const divider = this.$("sidebarDivider");
     const widthKey = "eve-ha-chat-sidebar-width";
     try { this._sidebarWidth = Number(localStorage.getItem(widthKey)) || 252; }
@@ -503,6 +526,9 @@ class EveChatPanel extends HTMLElement {
       this._chat = this._turn = this._receipt = null;
       if (this.$("history").open) this.$("history").close();
       this._conversations = [];
+      this._brainSupported = false;
+      this._brainEnabled = false;
+      this.updateBrain();
       this.renderHistory();
       this._drafts.clear();
       this._draftPhotos = [];
@@ -524,6 +550,7 @@ class EveChatPanel extends HTMLElement {
   set panel(value) { this._entry = value?.config?.entry_id; this.activate(); }
   set narrow(value) { this.shadowRoot.querySelector("ha-menu-button").narrow = value; }
   connectedCallback() {
+    document.addEventListener("visibilitychange", this._brainVisibilityChange);
     window.addEventListener("resize", this._queueLayout);
     window.addEventListener("scroll", this._queueLayout, {passive:true});
     window.visualViewport?.addEventListener("resize", this._queueLayout);
@@ -535,6 +562,11 @@ class EveChatPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._brainVisibilityChange);
+    this.updateBrain();
+    this._brainRenderer?.dispose();
+    this._brainRenderer = null;
+    this._brainSignature = null;
     window.removeEventListener("resize", this._queueLayout);
     window.removeEventListener("scroll", this._queueLayout);
     window.visualViewport?.removeEventListener("resize", this._queueLayout);
@@ -702,6 +734,59 @@ class EveChatPanel extends HTMLElement {
     divider.setAttribute("aria-valuemax", String(Math.max(192, max)));
     divider.setAttribute("aria-valuenow", String(Math.max(192, Math.min(this._sidebarWidth, max))));
     if (this.$("desktopHistory").offsetWidth && this.$("history").open) this.$("history").close();
+    this.updateBrain();
+  }
+
+  updateBrain() {
+    const sidebar = this.$("desktopHistory").offsetWidth;
+    // Keep room for the unchanged 55rem conversation column.
+    const chatWidth = 55 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const dock = sidebar > 0 && this.clientWidth - sidebar - 12 >= chatWidth + 320;
+    const available = !!this._brainSupported && (!sidebar || dock);
+    const shown = this.isConnected && available && this._brainEnabled;
+    const running = shown && !document.hidden;
+    const button = this.$("brainToggle");
+    button.hidden = !available;
+    button.setAttribute("aria-pressed", String(shown));
+    this.$("brainView").hidden = !shown;
+    this.shadowRoot.querySelector(".workspace").toggleAttribute("data-brain-dock", shown && dock);
+    if (running === this._brainVisible) return;
+    this._brainVisible = running;
+    clearTimeout(this._brainTimer);
+    this._brainRenderer?.setVisible(running);
+    const generation = ++this._brainGeneration;
+    if (running) this.readBrain(generation);
+  }
+
+  async readBrain(generation) {
+    const status = this.$("brainStatus");
+    if (!this._brainRenderer) {
+      this._brainRenderer = new window.EveNeuroCloud.NeuroCloudRenderer(this.$("brainCanvas"), {
+        spatialShape:"anatomy", orbitMode:"sway", cameraYaw:-.12, transparentBackground:true,
+        animationFps:15, continuousAmbientMotion:true, powerPreference:"low-power", quality:"low",
+      });
+      if (!this._brainRenderer.supported) {
+        status.textContent = "Brain-Avatar: WebGL nicht verfügbar";
+        return;
+      }
+    }
+    if (!this._brainRenderer.supported) return;
+    this._brainRenderer.setVisible(true);
+    try {
+      const snapshot = await this.api("avatar");
+      if (generation !== this._brainGeneration || !this._brainVisible) return;
+      const signature = JSON.stringify(snapshot);
+      if (signature !== this._brainSignature) {
+        this._brainRenderer.setData(snapshot.nodes, snapshot.edges);
+        this._brainSignature = signature;
+      }
+      status.textContent = snapshot.nodes.length ? "EVEs Brain-Avatar" : "Brain-Avatar: noch keine Knoten";
+    } catch {
+      if (generation === this._brainGeneration) status.textContent = "Brain-Avatar nicht erreichbar";
+    } finally {
+      if (generation === this._brainGeneration && this._brainVisible)
+        this._brainTimer = setTimeout(() => this.readBrain(generation), 12000);
+    }
   }
 
   setSidebarWidth(width) {
@@ -747,6 +832,8 @@ class EveChatPanel extends HTMLElement {
   async loadList() {
     const result = await this.api("list");
     this._imagesSupported = result.images_supported === true;
+    this._brainSupported = result.avatar_supported === true;
+    this.updateBrain();
     this._conversations = result.conversations;
     this.renderHistory();
     return result;
