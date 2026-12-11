@@ -94,7 +94,7 @@ async def setup_chat_panel(hass, entry):
             hass.data[_REGISTERED] = True
     await panel_custom.async_register_panel(
         hass, frontend_url_path=_path(entry), webcomponent_name="eve-agent-chat-panel",
-        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=4",
+        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=5",
         config={"entry_id": entry.entry_id}, require_admin=False,
     )
 

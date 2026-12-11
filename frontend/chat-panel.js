@@ -223,11 +223,12 @@ class EveChatPanel extends HTMLElement {
     this.attachShadow({mode: "open"});
     this.shadowRoot.innerHTML = `
 <style>
-  :host {display:block; min-height:100%; color:#e7f2fa; background:#0b141f; color-scheme:dark; font-family:var(--primary-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);
+  :host {display:block; height:var(--eve-panel-height,100vh); height:var(--eve-panel-height,100dvh);
+    overflow:clip; box-shadow:0 var(--eve-ha-bottom,0px) 0 #0b141f; color:#e7f2fa; background:#0b141f; color-scheme:dark; font-family:var(--primary-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);
     --edge:#263746; --muted:#a9bfce; --accent:#7fe7e0; }
   main {box-sizing:border-box; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.68rem;
-    max-width:55rem; height:100vh; height:100dvh; margin:auto;
-    padding:.65rem .85rem calc(.75rem + env(safe-area-inset-bottom)); }
+    max-width:55rem; height:100%; margin:auto;
+    padding:.65rem .85rem calc(.75rem + var(--eve-own-bottom,env(safe-area-inset-bottom))); }
   header,.actions,.composer,.attachments,.photo-menu {display:flex; align-items:center; gap:.55rem;}
   header {padding:.35rem 0 .45rem; border-bottom:1px solid var(--edge);}
   .brand-text {min-width:0;}
@@ -386,6 +387,12 @@ class EveChatPanel extends HTMLElement {
 </main>
 `;
     this.$ = (id) => this.shadowRoot.getElementById(id);
+    this._queueLayout = () => {
+      if (this._layoutFrame == null) this._layoutFrame = requestAnimationFrame(() => {
+        this._layoutFrame = null;
+        this.fitViewport();
+      });
+    };
     this._drafts = new Map();
     this._draftPhotos = [];
     this._assets = new Map();
@@ -426,6 +433,8 @@ class EveChatPanel extends HTMLElement {
     this.$("direct").onclick = () => this.send(true);
     this.$("cancel").onclick = () => this.cancel();
     this.$("draft").oninput = () => this.controls();
+    this.$("draft").addEventListener("focus", this._queueLayout);
+    this.$("draft").addEventListener("blur", this._queueLayout);
   }
 
   set hass(value) {
@@ -455,8 +464,71 @@ class EveChatPanel extends HTMLElement {
   }
   set panel(value) { this._entry = value?.config?.entry_id; this.activate(); }
   set narrow(value) { this.shadowRoot.querySelector("ha-menu-button").narrow = value; }
-  connectedCallback() { this.activate(); }
-  disconnectedCallback() { if (this.$("history").open) this.$("history").close(); this._generation++; this._started = false; this._assetObserver?.disconnect(); }
+  connectedCallback() {
+    window.addEventListener("resize", this._queueLayout);
+    window.addEventListener("scroll", this._queueLayout, {passive:true});
+    window.visualViewport?.addEventListener("resize", this._queueLayout);
+    window.visualViewport?.addEventListener("scroll", this._queueLayout);
+    this._queueLayout();
+    this.activate();
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("resize", this._queueLayout);
+    window.removeEventListener("scroll", this._queueLayout);
+    window.visualViewport?.removeEventListener("resize", this._queueLayout);
+    window.visualViewport?.removeEventListener("scroll", this._queueLayout);
+    if (this._layoutFrame != null) cancelAnimationFrame(this._layoutFrame);
+    this._layoutFrame = null;
+    if (this.$("history").open) this.$("history").close();
+    this._generation++;
+    this._started = false;
+    this._assetObserver?.disconnect();
+  }
+
+  fitViewport() {
+    if (!this.isConnected || !this.getClientRects().length) return;
+    const viewport = window.visualViewport;
+    // Do not resize or recenter the chat while the reader is pinch-zoomed.
+    if (viewport && Math.abs(viewport.scale - 1) > .02) return;
+
+    const root = document.scrollingElement;
+    const scrollers = [];
+    let top = this.getBoundingClientRect().top + (root?.scrollTop || 0);
+    for (let node = this.parentNode; node; node = node.parentNode || node.host) {
+      if (node !== root && node instanceof Element && node.scrollTop > 0) {
+        top += node.scrollTop;
+        scrollers.push(node);
+      }
+    }
+    const container = this.parentElement;
+    const bottom = container?.localName === "ha-panel-custom" ?
+      parseFloat(getComputedStyle(container).paddingBottom) || 0 : 0;
+    this.style.setProperty("--eve-ha-bottom", bottom + "px");
+    if (bottom) this.style.setProperty("--eve-own-bottom", "0px");
+    else this.style.removeProperty("--eve-own-bottom");
+
+    const height = Math.floor(Math.min(window.innerHeight, viewport?.height ?? window.innerHeight)
+      - Math.max(0, top) - bottom);
+    if (height <= 0) return;
+    const history = this.$("messages");
+    const nearBottom = history.scrollHeight - history.scrollTop - history.clientHeight < 60;
+    const size = height + "px";
+    if (this.style.getPropertyValue("--eve-panel-height") !== size) {
+      this.style.setProperty("--eve-panel-height", size);
+      if (nearBottom) history.scrollTop = history.scrollHeight;
+    }
+    // Focus scrolling may leave HA's outer page displaced after the keyboard
+    // closes. Restore only enough outer scroll to reveal this panel's header.
+    const visibleTop = this.getBoundingClientRect().top;
+    let hidden = visibleTop < 0 ? top - visibleTop : 0;
+    for (const node of [...scrollers, root]) {
+      if (!node || hidden <= 0) break;
+      const delta = Math.min(node.scrollTop, hidden);
+      node.scrollTo({top:node.scrollTop - delta, behavior:"instant"});
+      hidden -= delta;
+    }
+  }
 
   activate() {
     if (this.isConnected && this._entry && this._hass && !this._started) {
@@ -750,7 +822,7 @@ class EveChatPanel extends HTMLElement {
       const result = await this.api("create");
       await this.loadList();
       await this.openChat(result.conversation.id);
-      this.$("draft").focus();
+      this.$("draft").focus({preventScroll:true});
     } catch { this.say("Der neue Chat konnte nicht angelegt werden."); }
     finally { this._sending = false; this.controls(); }
   }
