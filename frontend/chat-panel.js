@@ -72,26 +72,28 @@ class EveChatPanel extends HTMLElement {
     padding:.65rem .85rem calc(.75rem + env(safe-area-inset-bottom)); }
   header,.actions,.composer,.attachments,.photo-menu {display:flex; align-items:center; gap:.55rem;}
   header {padding:.35rem 0 .45rem; border-bottom:1px solid var(--edge);}
-  h1 {margin:0; font-size:1.13rem; letter-spacing:.08em;}
+  .brand-text {min-width:0;}
+  .brand-name {display:block;font-weight:700;letter-spacing:.08em;}
   .brand {display:grid; grid-template-columns:2.1rem minmax(0,1fr); align-items:center; gap:.45rem; flex:1; min-width:0;}
   .emblem,.badge-eve {background:#0d343d;color:var(--accent);border:1px solid #2e6267;border-radius:50%;
     display:grid;place-items:center;flex:none;}
   .emblem {width:2rem;height:2rem;}
   .emblem svg,.badge-eve svg {width:54%;height:54%;}
-  #chatTitle {display:block; font-size:.72rem;color:var(--muted);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #historyToggle {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+    justify-self:start; gap:.3rem; max-width:100%; min-width:0; text-align:left; border:0;
+    background:transparent; padding:.12rem .34rem; border-radius:.6rem; min-height:2.75rem;}
+  #historyToggle:hover {background:#152330;}
+  #chatTitle {display:block; font-size:.8rem; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  #historyToggle svg {width:.8rem;height:.8rem;fill:none;stroke:var(--muted);stroke-width:1.9;}
   [hidden] {display:none!important;}
-  button,select,textarea {font:inherit;color:inherit;}
-  button,select {border:1px solid var(--edge);background:#152330;border-radius:.9rem;min-height:2.6rem;padding:.45rem .72rem;}
-  button {cursor:pointer;}
+  button,textarea {font:inherit;color:inherit;}
+  button {border:1px solid var(--edge);background:#152330;border-radius:.9rem;min-height:2.6rem;padding:.45rem .72rem;cursor:pointer;}
   button:disabled {opacity:.5;cursor:default;}
-  button:focus-visible,select:focus-visible,textarea:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
-  .icon {padding:0;min-width:2.65rem;display:grid;place-items:center;}
+  button:focus-visible,textarea:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+  .icon {padding:0;min-width:2.75rem;min-height:2.75rem;display:grid;place-items:center;}
   .icon svg {width:1.23rem;height:1.23rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
   #send {background:#78e6db;color:#062c34;border-color:#78e6db;border-radius:50%;width:2.65rem;height:2.65rem;}
   #attach {border:0;background:#233541;border-radius:50%;width:2.45rem;min-width:2.45rem;min-height:2.45rem;}
-  .history {display:flex;gap:.45rem;position:absolute;z-index:2;right:.7rem;top:3.72rem;
-    background:#152330;border:1px solid var(--edge);padding:.5rem;border-radius:.85rem;max-width:calc(100vw - 1.4rem);}
-  .history select {min-width:0; max-width:50vw;}
   #messages {overflow:auto; min-width:0; overscroll-behavior:contain; padding:.15rem .1rem .75rem;}
   #timeline {display:flex;flex-direction:column;gap:.72rem;}
   .row {display:flex;flex-direction:column;align-items:flex-start;}
@@ -131,16 +133,39 @@ class EveChatPanel extends HTMLElement {
   dialog {border:0;padding:.6rem;border-radius:1rem;background:#0b141f; color:#eee;max-width:calc(100vw - 1.2rem);}
   dialog::backdrop {background:#000b;}
   dialog img {display:block;max-width:84vw;max-height:80vh;object-fit:contain;}
-  dialog button {display:block;margin:.42rem 0 0 auto;}
+  #imageView button {display:block;margin:.42rem 0 0 auto;}
+  #history {position:fixed; box-sizing:border-box; width:min(30rem, calc(100% - 1.4rem)); max-width:100%; max-height:72vh;
+    max-height:72dvh; padding:.95rem; border:1px solid var(--edge); border-radius:1.3rem;
+    color:inherit; background:#142230;}
+  #history[open] {display:flex;flex-direction:column;gap:.45rem;overflow:hidden;}
+  .sheet-head {display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:0 .15rem .4rem;}
+  .sheet-head h2 {margin:0;font-size:1.08rem;}
+  #closeHistory {background:transparent;}
+  #chats {display:flex;flex-direction:column;gap:.3rem;overflow:auto;overscroll-behavior:contain;
+    margin:0;padding:3px;list-style:none;}
+  #chats button {width:100%;min-height:2.85rem;display:grid;grid-template-columns:minmax(0,1fr) auto;
+    gap:.6rem;align-items:center;text-align:left;background:transparent;border-color:transparent;}
+  #chats button:hover {background:#1b2e3c;}
+  #chats button[aria-current="true"] {background:#193840;border-color:#326368;}
+  .chat-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .chat-check {color:var(--accent);}
+  #emptyHistory {font-size:.92rem;color:var(--muted);padding:.5rem .3rem;margin:0;}
+  @media(max-width:600px) {
+    #history {inset:auto 0 0; margin:0; width:100vw; border-radius:1.35rem 1.35rem 0 0;
+      padding-bottom:calc(.95rem + env(safe-area-inset-bottom));}
+  }
 </style>
 <main>
   <header><ha-menu-button></ha-menu-button>
     <div class="brand"><div class="emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.8 9.2 23 12 14.8 14.8 12 23 9.2 14.8 1 12 9.2 9.2z"/></svg></div>
-      <div><h1>EVE</h1><small id="chatTitle">Unterhaltung</small></div>
+      <button type="button" id="historyToggle" aria-label="Unterhaltungen öffnen" aria-haspopup="dialog" aria-controls="history">
+        <span class="brand-text"><span class="brand-name">EVE</span><span id="chatTitle">Neuer Chat</span></span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+      </button>
     </div>
-    <button class="icon" type="button" id="historyToggle" aria-label="Unterhaltungen" aria-expanded="false" aria-controls="history"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h10"/></svg></button>
-    <div id="history" class="history" hidden><select id="chats" aria-label="Meine EVE-Unterhaltungen"></select>
-      <button type="button" id="new">Neuer Chat</button></div>
+    <button class="icon" type="button" id="new" aria-label="Neuer Chat" title="Neuer Chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5v14h14v-8M11 13l1-4 6-6 3 3-6 6-4 1Z"/></svg>
+    </button>
   </header>
   <section id="messages" role="log" aria-label="Unterhaltung"><div id="timeline"></div>
     <div class="typing" id="typing" role="status" aria-label="EVE arbeitet" hidden>
@@ -163,6 +188,15 @@ class EveChatPanel extends HTMLElement {
     <div class="actions"><button type="button" id="direct" hidden>Jetzt senden</button>
       <button type="button" id="cancel" hidden>Abbrechen</button></div>
   </form>
+  <dialog id="history" aria-labelledby="historyTitle">
+    <div class="sheet-head"><h2 id="historyTitle">Deine Chats</h2>
+      <button class="icon" type="button" id="closeHistory" aria-label="Chat-Auswahl schließen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <p id="emptyHistory" hidden>Noch keine Chats.</p>
+    <ul id="chats"></ul>
+  </dialog>
   <dialog id="imageView"><img id="fullImage" alt="Bild in Originalansicht">
     <button id="closeImage" type="button">Schließen</button></dialog>
 </main>
@@ -178,7 +212,23 @@ class EveChatPanel extends HTMLElement {
         e.target.loadEveImage?.();
       }
     }, {root:this.$("messages"), rootMargin:"160px"}) : null;
-    this.$("historyToggle").onclick = () => this.toggleMenu("history", "historyToggle");
+    this._conversations = [];
+    const history = this.$("history");
+    this.$("historyToggle").onclick = () => {
+      if (history.open) return;
+      this.renderHistory();
+      history.showModal();
+      (this.$("chats").querySelector('[aria-current="true"]') ||
+        this.$("chats").querySelector("button") || this.$("closeHistory")).focus();
+      this.$("chats").querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+    };
+    this.$("closeHistory").onclick = () => history.close();
+    history.onclick = ev => {
+      // Only a click outside the sheet bounds dismisses its backdrop.
+      const bounds = history.getBoundingClientRect();
+      if (ev.target === history && (ev.clientX < bounds.left || ev.clientX > bounds.right ||
+          ev.clientY < bounds.top || ev.clientY > bounds.bottom)) history.close();
+    };
     this.$("attach").onclick = () => this.toggleMenu("photoMenu", "attach");
     this.$("photoPick").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("files").click(); };
     this.$("photoCamera").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("camera").click(); };
@@ -187,7 +237,6 @@ class EveChatPanel extends HTMLElement {
     this.$("imageView").addEventListener("close", () => this.$("fullImage").removeAttribute("src"));
     this._generation = 0;
     this.$("new").onclick = () => this.newChat();
-    this.$("chats").onchange = () => this.openChat(this.$("chats").value);
     this.shadowRoot.querySelector("form").onsubmit = (ev) => { ev.preventDefault(); this.send(false); };
     this.$("direct").onclick = () => this.send(true);
     this.$("cancel").onclick = () => this.cancel();
@@ -199,6 +248,9 @@ class EveChatPanel extends HTMLElement {
     if (this._user && next && next !== this._user) {
       this._generation++;
       this._chat = this._turn = this._receipt = null;
+      if (this.$("history").open) this.$("history").close();
+      this._conversations = [];
+      this.renderHistory();
       this._drafts.clear();
       this._draftPhotos = [];
       this._assets.clear();
@@ -218,7 +270,7 @@ class EveChatPanel extends HTMLElement {
   set panel(value) { this._entry = value?.config?.entry_id; this.activate(); }
   set narrow(value) { this.shadowRoot.querySelector("ha-menu-button").narrow = value; }
   connectedCallback() { this.activate(); }
-  disconnectedCallback() { this._generation++; this._started = false; this._assetObserver?.disconnect(); }
+  disconnectedCallback() { if (this.$("history").open) this.$("history").close(); this._generation++; this._started = false; this._assetObserver?.disconnect(); }
 
   activate() {
     if (this.isConnected && this._entry && this._hass && !this._started) {
@@ -323,13 +375,39 @@ class EveChatPanel extends HTMLElement {
     return button;
   }
 
+  renderHistory() {
+    this.$("chatTitle").textContent = this._conversations.find(chat => chat.id === this._chat)?.title ||
+      (this._chat ? "Unterhaltung" : "Neuer Chat");
+    this.$("emptyHistory").hidden = this._conversations.length > 0;
+    this.$("chats").replaceChildren(...this._conversations.map(chat => {
+      const row = document.createElement("li"), button = document.createElement("button");
+      button.type = "button";
+      const title = document.createElement("span");
+      title.className = "chat-name";
+      title.textContent = chat.title || "Unterhaltung";
+      button.append(title);
+      if (chat.id === this._chat) {
+        button.setAttribute("aria-current", "true");
+        const check = document.createElement("span");
+        check.className = "chat-check";
+        check.textContent = "✓";
+        check.setAttribute("aria-hidden", "true");
+        button.append(check);
+      }
+      button.onclick = () => {
+        this.$("history").close();
+        if (chat.id !== this._chat && !this._sending) this.openChat(chat.id);
+      };
+      row.append(button);
+      return row;
+    }));
+  }
+
   async loadList() {
     const result = await this.api("list");
     this._imagesSupported = result.images_supported === true;
-    this.$("chats").replaceChildren(new Option("Unterhaltung auswählen", ""), ...result.conversations.map(
-      (chat) => new Option(chat.title, chat.id)
-    ));
-    this.$("chats").value = this._chat || "";
+    this._conversations = result.conversations;
+    this.renderHistory();
     return result;
   }
 
@@ -355,7 +433,7 @@ class EveChatPanel extends HTMLElement {
     this.$("direct").disabled = !!this._sending || !text;
     this.$("cancel").hidden = !this._turn?.cancellable;
     this.$("cancel").disabled = !!this._cancelling;
-    this.$("new").disabled = this.$("chats").disabled = !!this._sending;
+    this.$("new").disabled = this.$("historyToggle").disabled = !!this._sending;
   }
 
   render() {
@@ -408,12 +486,11 @@ class EveChatPanel extends HTMLElement {
       this._draftPhotos = draft?.photos || [];
       this.updatePhotos();
     }
-    this.toggleMenu("history", "historyToggle", false);
     this._chat = id;
     this._turn = null;
     this._messages = [];
     this._watched = null;
-    this.$("chats").value = id;
+    this.renderHistory();
     this.render();
     this.controls();
     if (!id) { this.say("Bereit für einen neuen Chat."); return; }
@@ -421,8 +498,11 @@ class EveChatPanel extends HTMLElement {
       const data = await this.api("read", {conversation_id:id});
       if (generation !== this._generation) return;
       this._messages = data.messages;
-      this.$("chatTitle").textContent = data.conversation?.title ||
-        this.$("chats").selectedOptions[0]?.textContent || "Unterhaltung";
+      const listed = this._conversations.find(chat => chat.id === id);
+      if (listed && data.conversation?.title && listed.title !== data.conversation.title) {
+        listed.title = data.conversation.title;
+        this.renderHistory();
+      }
       this._turn = data.turn;
       this.render();
       this.controls();
