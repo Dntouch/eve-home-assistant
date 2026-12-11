@@ -445,7 +445,7 @@ class EveChatPanel extends HTMLElement {
     this.$("cancel").onclick = () => this.cancel();
     this.$("draft").addEventListener("keydown", (ev) => {
       if (!matchMedia("(any-pointer:fine)").matches || ev.key !== "Enter" ||
-          !ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey ||
+          ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey ||
           ev.isComposing || ev.keyCode === 229) return;
       ev.preventDefault();
       const send = this.$("send");
@@ -797,8 +797,8 @@ class EveChatPanel extends HTMLElement {
     this.$("send").disabled = !!this._sending || this._preparing || (!text && !hasPhotos);
     this.$("send").setAttribute("aria-label", this._turn ? "Vormerken" : "Senden");
     const desktopShortcut = matchMedia("(any-pointer:fine)").matches;
-    this.$("send").title = (this._turn ? "Vormerken" : "Senden") + (desktopShortcut ? " (Umschalt+Return)" : "");
-    if (desktopShortcut) this.$("send").setAttribute("aria-keyshortcuts", "Shift+Enter");
+    this.$("send").title = (this._turn ? "Vormerken" : "Senden") + (desktopShortcut ? " (Return)" : "");
+    if (desktopShortcut) this.$("send").setAttribute("aria-keyshortcuts", "Enter");
     else this.$("send").removeAttribute("aria-keyshortcuts");
     this.$("attach").hidden = !this._imagesSupported;
     this.$("attach").disabled = !!this._sending || this._preparing;
