@@ -182,3 +182,11 @@ Die Tests benötigen keinen laufenden EVE-Server.
 ## Lizenz
 
 [MIT](LICENSE)
+
+### EVE-Chat in der HA-Seitenleiste
+
+Mit einem EVE-Agent, der den [HA-Chat-Endpunkt](docs/ASSIST-API.md) unterstützt,
+erscheint nach dem Neuladen der Integration **EVE** in der Seitenleiste der
+Home-Assistant-App. Dein bestehendes HA-Konto bestimmt die Chatliste; es gibt
+kein zweites Login. Nachrichten in einem anderen Chat werden sichtbar
+vorgemerkt. In einem eigenen laufenden Turn bleibt **Jetzt senden** verfügbar.

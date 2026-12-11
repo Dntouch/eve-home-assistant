@@ -7,6 +7,9 @@
   "config_flow": true,
   "dependencies": [
     "conversation",
+    "frontend",
+    "http",
+    "panel_custom",
     "stt",
     "tts"
   ],
@@ -14,5 +17,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/Dntouch/eve-home-assistant/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0-beta.1"
 }

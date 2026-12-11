@@ -118,3 +118,36 @@ Werkzeuge innerhalb eines regulären Turns selbst auswählen. Ein automatischer
 Hintergrundaufruf oder ein Ereignis-Default-Prompt ist nicht implementiert.
 Die Seitennummerierung der Gruppen ist eine aktuelle Ansicht, kein Snapshot;
 bei gleichzeitigen neuen Eingängen oder Quittierungen erneut ab Offset 0 lesen.
+
+## Persönlicher Chat im HA-Panel (optionale Erweiterung von API v1)
+
+`GET /info` meldet `"chat_panel": true`, wenn der EVE-Agent die Erweiterung
+anbietet. Die Integration zeigt dann **EVE** in der Home-Assistant-Seitenleiste.
+Nach dem Agent-Update die bestehende Integration neu laden. Ohne Unterstützung
+bleiben die vorhandenen Conversation-, STT-, TTS- und Ereignisfunktionen nutzbar.
+
+Die Oberfläche ruft ausschließlich die authentifizierte Home-Assistant-Route
+`POST /api/eve_agent/chat` auf. Die Integration entnimmt die Konto-ID und den
+Anzeigenamen der **serverseitig geprüften HA-Sitzung**. Sie leitet sie mit der
+Konfigurationseintrags-ID an `POST /api/assist/chat` und dem bereits vorhandenen
+Assist-Token weiter. Konto-ID, Anzeigename und Assist-Token sind keine
+Eingabefelder des Browsers. Den Assist-Token nur in der HA-Integration hinterlegen
+und nicht an andere Clients verteilen: Er berechtigt den HA-Server zum Weiterleiten
+der bestätigten Identität.
+
+Aktionen: `list`, `create`, `read` (mit `conversation_id`), `send` (Chat-ID,
+`text`, `request_id`, optional `turn_id` für einen Nachtrag), `status` (Chat-ID,
+Turn-ID, letzte `version`) und `cancel` (Chat- und Turn-ID). Ein Sendebefehl wird
+sofort als eigener Turn angenommen oder als Nachtrag bestätigt. Wenn EVE schon
+arbeitet, bleibt der neue Turn auf seinem Chat vorgemerkt. Der Statusabruf hält
+bis zu acht Sekunden auf eine Änderung und wiederholt keinen Sendebefehl.
+Nachträge, die der laufende Turn nicht mehr aufnehmen kann, werden stattdessen
+für denselben Chat eingeplant. Eine identische Sendekennung dedupliziert bewusste
+Wiederholungen im laufenden Server.
+
+Die getrennten Chatlisten betreffen die Anzeige für HA-Konten. EVEs allgemeine
+Werkzeuge und gemeinsames Lernen werden dadurch nicht eingeschränkt. Das Panel
+braucht weder eine separate EVE-Anmeldung noch eine direkt vom iPhone erreichbare
+EVE-Adresse; HA muss den vorhandenen EVE-Agent erreichen. Für Fernzugriff bleibt
+ausschließlich die vorhandene HA-Anbindung zuständig. Die bestehende Assist-
+Sprachpipeline bleibt unverändert. Dieses Panel unterstützt zunächst Text.

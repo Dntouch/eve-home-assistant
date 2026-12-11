@@ -58,3 +58,13 @@ Validate integration → Run workflow** lassen sie sich auch manuell starten.
 Die Integration liegt vollständig unter `custom_components/eve_agent/`.
 EVE-Server, Konfiguration, Zugangsdaten, Chatverläufe und Modelle gehören
 nicht in dieses Repository oder in Release-Archive.
+
+## 0.3.0-beta.1: HA-Chatpanel
+
+- EVE in der Seitenleiste der HA-App, mit getrennten Chatlisten pro
+  angemeldetem HA-Konto. Keine zusätzliche EVE-Anmeldung.
+- Sichtbarer Wartestatus bei parallelen Chats und direkte Nachträge im eigenen Turn.
+- Benötigt den dazu passenden EVE-Agent mit `chat_panel: true` in
+  `/api/assist/info`. Ohne ihn bleiben die bisherigen Assist-Funktionen nutzbar.
+- Lokale Tests mit HA 2026.10.2, synthetischen Konten und Chromium sind grün.
+  Ein Update in einer echten HA-Installation und ein iPhone-Test stehen noch aus.

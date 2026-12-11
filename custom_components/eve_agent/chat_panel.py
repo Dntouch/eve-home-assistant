@@ -1,0 +1,92 @@
+"""HA-hosted EVE chat; never expose the EVE token to the browser."""
+from asyncio import Lock
+from pathlib import Path
+
+from aiohttp import web
+from homeassistant.components import frontend, panel_custom
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.components.http.const import KEY_HASS_USER
+
+from .api import EveError
+from .const import DOMAIN
+
+_STATIC_URL = "/eve_agent_assets/chat-panel.js"
+_ENDPOINT = "/api/eve_agent/chat"
+_REGISTERED = DOMAIN + "_chat_registered"
+_ALLOWED = {
+    "list": (),
+    "create": (),
+    "read": ("conversation_id",),
+    "send": ("conversation_id", "text", "request_id", "turn_id"),
+    "status": ("conversation_id", "turn_id", "version"),
+    "cancel": ("conversation_id", "turn_id"),
+}
+
+
+def relay_payload(user, entry_id, data):
+    """Treat the signed-in HA user, not client JSON, as identity."""
+    if user is None or not getattr(user, "is_active", False) or not getattr(user, "id", None):
+        raise web.HTTPUnauthorized()
+    if not isinstance(data, dict):
+        raise web.HTTPBadRequest(text="Ungültige Chat-Anfrage.")
+    action = data.get("action")
+    if not isinstance(action, str) or action not in _ALLOWED:
+        raise web.HTTPBadRequest(text="Unbekannte Chat-Aktion.")
+    fields = {key: data[key] for key in _ALLOWED[action] if key in data}
+    return dict(fields, action=action, entry_id=entry_id, user_id=user.id,
+                display_name=str(user.name or "Home Assistant"))
+
+
+class EveChatView(HomeAssistantView):
+    url = _ENDPOINT
+    name = "api:eve_agent:chat"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def post(self, request):
+        user = request.get(KEY_HASS_USER)
+        if user is None or not getattr(user, "is_active", False):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except ValueError:
+            return self.json({"error": "Erwartet wurde eine JSON-Anfrage."}, status_code=400)
+        key = data.get("entry_id") if isinstance(data, dict) else None
+        entry = self.hass.config_entries.async_get_entry(key) if isinstance(key, str) else None
+        runtime = getattr(entry, "runtime_data", None)
+        if entry is None or entry.domain != DOMAIN or runtime is None or runtime.info.get("chat_panel") is not True:
+            return self.json({"error": "EVE-Chat ist für diese Integration nicht verfügbar."}, status_code=404)
+        payload = relay_payload(user, entry.entry_id, data)
+        try:
+            response = await runtime.client.request("POST", "chat", json=payload)
+        except EveError:
+            return self.json({"error": "EVE konnte die Chat-Anfrage nicht verarbeiten."}, status_code=502)
+        return self.json(response)
+
+
+def _path(entry):
+    return "eve-chat-" + entry.entry_id.lower()
+
+
+async def setup_chat_panel(hass, entry):
+    if entry.runtime_data.info.get("chat_panel") is not True:
+        return
+    async with hass.data.setdefault(_REGISTERED + "_lock", Lock()):
+        if not hass.data.get(_REGISTERED):
+            await hass.http.async_register_static_paths([
+                StaticPathConfig(_STATIC_URL, str(Path(__file__).parent / "frontend" / "chat-panel.js"), False)
+            ])
+            hass.http.register_view(EveChatView(hass))
+            hass.data[_REGISTERED] = True
+    await panel_custom.async_register_panel(
+        hass, frontend_url_path=_path(entry), webcomponent_name="eve-agent-chat-panel",
+        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=1",
+        config={"entry_id": entry.entry_id}, require_admin=False,
+    )
+
+
+def unload_chat_panel(hass, entry):
+    if entry.runtime_data.info.get("chat_panel") is True:
+        frontend.async_remove_panel(hass, _path(entry))

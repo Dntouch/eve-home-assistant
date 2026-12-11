@@ -35,8 +35,15 @@ async def async_setup_entry(hass, entry):
         raise ConfigEntryNotReady(str(exc)) from exc
     entry.runtime_data = runtime
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if runtime.info.get("chat_panel") is True:
+        from .chat_panel import setup_chat_panel
+        await setup_chat_panel(hass, entry)
     return True
 
 
 async def async_unload_entry(hass, entry):
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded and entry.runtime_data.info.get("chat_panel") is True:
+        from .chat_panel import unload_chat_panel
+        unload_chat_panel(hass, entry)
+    return unloaded
