@@ -24,8 +24,9 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(200, response.status)
             self.assertEqual("text/javascript", response.content_type)
             source = Path(__file__).resolve().parents[1] / "frontend/chat-panel.js"
-            renderer = source.parent / "vendor/neurocloud-webgl-v1.js"
-            self.assertEqual(renderer.read_bytes() + b"\n" + source.read_bytes(), await response.read())
+            sources = ["vendor/neurocloud-webgl-v1.js", "vendor/marked.umd.js", "vendor/purify.min.js",
+                       "chat-markdown.js", "chat-panel.js"]
+            self.assertEqual(b"\n".join((source.parent / name).read_bytes() for name in sources), await response.read())
             self.assertFalse((source.parents[1] / "custom_components/eve_agent/frontend/chat-panel.js").exists())
 
     async def test_real_view_uses_ha_user_and_never_relays_client_identity(self):

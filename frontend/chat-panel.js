@@ -33,100 +33,6 @@ function addText(host, input) {
   host.append(document.createTextNode(text.slice(end)));
 }
 
-// Deliberately render a small Markdown subset through DOM nodes. EVE's text
-// is untrusted: raw HTML and remote image embeds are never inserted.
-const inlineMarkdown = /(<\/?[A-Za-z][^<>\n]*>)|(!?)\[([^\]\n]+)\]\((https?:\/\/[^\s<>()]+)\)|(\x60+)([^\x60\n]+)\5(?!\x60)|\*\*(?=\S)([^\n]+?\S|\S)\*\*|__(?=\S)([^\n]+?\S|\S)__|\*(?=\S)([^*\n]+?)\*|(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]+?)_(?![\p{L}\p{N}_])|(https?:\/\/[^\s<>()]+[^\s<>().,;!?])/gu;
-
-function appendInline(host, source, depth = 0) {
-  if (depth >= 4) {
-    host.append(document.createTextNode(source));
-    return;
-  }
-  let end = 0;
-  for (const match of source.matchAll(inlineMarkdown)) {
-    host.append(document.createTextNode(source.slice(end, match.index)));
-    const [, rawTag, image, label, href, ticks, code, stars, underscores, italic, prefix, underItalic, plainLink] = match;
-    if (rawTag) {
-      host.append(document.createTextNode(rawTag));
-    } else if (href || plainLink) {
-      const link = document.createElement("a");
-      link.href = href || plainLink;
-      link.textContent = label || plainLink;
-      if (image) link.setAttribute("aria-label", "Bildlink: " + label);
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      host.append(link);
-    } else if (ticks) {
-      const node = document.createElement("code");
-      node.textContent = code;
-      host.append(node);
-    } else {
-      if (prefix) host.append(document.createTextNode(prefix));
-      const node = document.createElement(stars || underscores ? "strong" : "em");
-      appendInline(node, stars || underscores || italic || underItalic, depth + 1);
-      host.append(node);
-    }
-    end = match.index + match[0].length;
-  }
-  host.append(document.createTextNode(source.slice(end)));
-}
-
-function appendMarkdown(host, text) {
-  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const listItem = /^ {0,3}(?:([-+*])|(\d{1,9})[.)])[ \t]+(.*)$/;
-  const fence = /^ {0,3}(\x60{3,}|~{3,})[^\n]*$/;
-  const heading = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
-  const quote = /^ {0,3}>[ \t]?(.*)$/;
-  for (let i = 0; i < lines.length;) {
-    const line = lines[i++];
-    if (!line.trim()) continue;
-    const opening = line.match(fence);
-    const item = line.match(listItem);
-    const header = line.match(heading);
-    const citation = line.match(quote);
-    if (opening) {
-      const marker = opening[1];
-      const closing = new RegExp("^ {0,3}" + marker[0] + "{" + marker.length + ",}[ \\t]*$");
-      const content = [];
-      while (i < lines.length && !closing.test(lines[i])) content.push(lines[i++]);
-      if (i < lines.length) i++;
-      const pre = document.createElement("pre"), code = document.createElement("code");
-      code.textContent = content.join("\n");
-      pre.append(code);
-      host.append(pre);
-    } else if (item) {
-      const ordered = Boolean(item[2]);
-      const list = document.createElement(ordered ? "ol" : "ul");
-      if (ordered) list.start = Number(item[2]);
-      let next = item;
-      do {
-        const li = document.createElement("li");
-        appendInline(li, next[3]);
-        list.append(li);
-        next = lines[i]?.match(listItem);
-        if (!next || Boolean(next[2]) !== ordered) break;
-        i++;
-      } while (true);
-      host.append(list);
-    } else if (header || citation) {
-      const node = document.createElement(header ? "h" + header[1].length : "blockquote");
-      const body = [header ? header[2] : citation[1]];
-      if (citation) {
-        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].match(quote)[1]);
-      }
-      appendInline(node, body.join("\n"));
-      host.append(node);
-    } else {
-      const paragraph = document.createElement("p"), body = [line];
-      while (i < lines.length && lines[i].trim() && ![fence,listItem,heading,quote].some(re => re.test(lines[i]))) {
-        body.push(lines[i++]);
-      }
-      appendInline(paragraph, body.join("\n"));
-      host.append(paragraph);
-    }
-  }
-}
-
 function linkPreview(url) {
   if (url.protocol !== "https:" || url.username || url.password) return null;
   const host = url.hostname;
@@ -375,6 +281,19 @@ class EveChatPanel extends HTMLElement {
     #history {inset:auto 0 0; margin:0; width:100vw; border-radius:1.35rem 1.35rem 0 0;
       padding-bottom:calc(.95rem + env(safe-area-inset-bottom));}
   }
+
+.eve-markdown-table {max-width:100%; overflow-x:auto; margin:.6em 0; border:1px solid #355060; border-radius:.55rem;}
+.eve-markdown-table table {width:max-content; min-width:100%; border-spacing:0; border-collapse:separate; font-size:.94em;}
+.eve-markdown-table th,.eve-markdown-table td {padding:.37em .62em; border-bottom:1px solid #355060; vertical-align:top; text-align:start;}
+.eve-markdown-table th {background:#142735;}
+.eve-markdown-table th[align="center"],.eve-markdown-table td[align="center"] {text-align:center;}
+.eve-markdown-table th[align="right"],.eve-markdown-table td[align="right"] {text-align:right;}
+.eve-markdown-table tbody tr:last-child td {border-bottom:0;}
+.eve-markdown-picture {display:inline-flex; flex-direction:column; align-items:flex-start; gap:.3em; max-width:100%; vertical-align:top;}
+.eve-markdown-picture img {display:block; max-width:100%; max-height:18rem; object-fit:contain; border-radius:.55rem;}
+.eve-markdown-picture button {padding:.25em .6em; border:1px solid #355060; border-radius:.55rem; background:#142735; color:inherit; font:inherit; cursor:pointer;}
+.assistant-markdown ul:has(> li > input[type="checkbox"]),.formatted ul:has(> li > input[type="checkbox"]) {list-style:none;padding-inline-start:1.2em;}
+
 </style>
 <div class="workspace">
   <nav id="desktopHistory" aria-label="Deine Chats">
@@ -933,14 +852,14 @@ class EveChatPanel extends HTMLElement {
       }
       if (row.role === "assistant") {
         line.classList.add("formatted");
-        appendMarkdown(line, row.content);
+        window.EveChatMarkdown.render(line, row.content);
       } else {
         addText(line, row.content);
       }
       const previews = document.createElement("div");
       previews.className = "link-previews";
       const seen = new Set();
-      for (const link of line.querySelectorAll("a[href]")) {
+      for (const link of line.querySelectorAll("a[href]:not(.eve-markdown-image)")) {
         const url = new URL(link.href), preview = linkPreview(url);
         if (!preview || seen.has(preview.source)) continue;
         seen.add(preview.source);
