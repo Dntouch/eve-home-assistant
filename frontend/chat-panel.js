@@ -365,6 +365,12 @@ class EveChatPanel extends HTMLElement {
     #messages {margin-inline:-.85rem; padding-inline:2rem; scrollbar-gutter:stable;}
     #messageFlow {max-width:51.9rem; margin-inline:auto;}
   }
+  @container eve-panel (max-width:831px) {
+    #brainView {inset:4.7rem .75rem auto; box-sizing:border-box; width:auto;
+      border:0;background:#0b141f;box-shadow:0 .55rem 1.65rem #0005;}
+    #brainView figcaption {text-align:center;}
+    #brainCanvas {height:min(18rem, 42dvh, max(0px, calc(var(--eve-panel-height, 100dvh) - 17rem)));}
+  }
   @media(max-width:600px) {
     #history {inset:auto 0 0; margin:0; width:100vw; border-radius:1.35rem 1.35rem 0 0;
       padding-bottom:calc(.95rem + env(safe-area-inset-bottom));}
