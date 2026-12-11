@@ -22,53 +22,169 @@ function addText(host, input) {
   host.append(document.createTextNode(text.slice(end)));
 }
 
+const MAX_PHOTO_BYTES = 1_500_000;
+const SAFE_PHOTO = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+function dataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function preparePhoto(file) {
+  const format = /^image\/(png|jpeg|webp|gif)$/i;
+  if (format.test(file.type) && file.size <= MAX_PHOTO_BYTES) return dataURL(file);
+  if (!/^image\/(png|jpeg|webp|gif|heic|heif|avif)$/i.test(file.type)) throw new Error("Bildformat nicht unterstützt.");
+  const ref = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = ref;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    for (const [bounds,quality] of [[2048,.86],[1600,.77],[1024,.72]]) {
+      const ratio = Math.min(1, bounds / Math.max(image.naturalWidth,image.naturalHeight));
+      canvas.width = Math.max(1,Math.round(image.naturalWidth * ratio));
+      canvas.height = Math.max(1,Math.round(image.naturalHeight * ratio));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve,"image/jpeg",quality));
+      if (blob?.size && blob.size <= MAX_PHOTO_BYTES) return dataURL(blob);
+    }
+    throw new Error("Bild konnte nicht vorbereitet werden.");
+  } finally { URL.revokeObjectURL(ref); }
+}
+
 class EveChatPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({mode: "open"});
     this.shadowRoot.innerHTML = `
-      <style>
-        :host { display:block; min-height:100%; color:var(--primary-text-color,#eee); }
-        main { box-sizing:border-box; display:grid; grid-template-rows:auto minmax(12rem,1fr) auto; gap:.75rem;
-          max-width:52rem; height:100dvh; margin:auto; padding:.75rem .85rem calc(.75rem + env(safe-area-inset-bottom)); }
-        header, .actions { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }
-        h1 { margin:.12rem .4rem; font-size:1.55rem; }
-        select { flex:1; min-width:7rem; }
-        select, textarea, button { font:inherit; color:inherit; background:var(--card-background-color,#17242c);
-          border:1px solid var(--divider-color,#567); border-radius:.55rem; padding:.55rem; }
-        button { cursor:pointer; min-height:2.55rem; }
-        button:disabled { cursor:default; opacity:.5; }
-        textarea { box-sizing:border-box; width:100%; resize:vertical; min-height:3.4rem; }
-        #messages { overflow:auto; display:flex; flex-direction:column; gap:.6rem; padding:.3rem; }
-        article { border-radius:.65rem; background:var(--card-background-color,#17242c); padding:.65rem .8rem;
-          white-space:pre-wrap; overflow-wrap:anywhere; }
-        article.user { margin-left:12%; border:1px solid var(--divider-color,#567); }
-        article.assistant { margin-right:12%; }
-        article strong { display:block; opacity:.8; font-size:.86rem; padding-bottom:.3rem; }
-        a { color:var(--primary-color,#64ccee); }
-        #status { margin:.2rem 0 .4rem; min-height:1.25em; color:var(--secondary-text-color,#aaccd0); }
-        #status[data-waiting] { color:var(--warning-color,#ffd895); font-weight:600; }
-        [hidden] { display:none !important; }
-      </style>
-      <main>
-        <header><ha-menu-button></ha-menu-button><h1>EVE</h1>
-          <select id="chats" aria-label="Meine EVE-Unterhaltungen"></select>
-          <button type="button" id="new">Neuer Chat</button>
-        </header>
-        <section id="messages" role="log" aria-label="Unterhaltung"></section>
-        <form>
-          <p id="status" role="status" aria-live="polite"></p>
-          <label><textarea id="draft" rows="2" placeholder="Frag EVE …" aria-label="Nachricht an EVE"></textarea></label>
-          <div class="actions">
-            <button type="submit" id="send">Senden</button>
-            <button type="button" id="direct" hidden>Jetzt senden</button>
-            <button type="button" id="cancel" hidden>Abbrechen</button>
-          </div>
-        </form>
-      </main>`;
+<style>
+  :host {display:block; min-height:100%; color:#e7f2fa; background:#0b141f; color-scheme:dark; font-family:var(--primary-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);
+    --edge:#263746; --muted:#a9bfce; --accent:#7fe7e0; }
+  main {box-sizing:border-box; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.68rem;
+    max-width:55rem; height:100vh; height:100dvh; margin:auto;
+    padding:.65rem .85rem calc(.75rem + env(safe-area-inset-bottom)); }
+  header,.actions,.composer,.attachments,.photo-menu {display:flex; align-items:center; gap:.55rem;}
+  header {padding:.35rem 0 .45rem; border-bottom:1px solid var(--edge);}
+  h1 {margin:0; font-size:1.13rem; letter-spacing:.08em;}
+  .brand {display:grid; grid-template-columns:2.1rem minmax(0,1fr); align-items:center; gap:.45rem; flex:1; min-width:0;}
+  .emblem,.badge-eve {background:#0d343d;color:var(--accent);border:1px solid #2e6267;border-radius:50%;
+    display:grid;place-items:center;flex:none;}
+  .emblem {width:2rem;height:2rem;}
+  .emblem svg,.badge-eve svg {width:54%;height:54%;}
+  #chatTitle {display:block; font-size:.72rem;color:var(--muted);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  [hidden] {display:none!important;}
+  button,select,textarea {font:inherit;color:inherit;}
+  button,select {border:1px solid var(--edge);background:#152330;border-radius:.9rem;min-height:2.6rem;padding:.45rem .72rem;}
+  button {cursor:pointer;}
+  button:disabled {opacity:.5;cursor:default;}
+  button:focus-visible,select:focus-visible,textarea:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+  .icon {padding:0;min-width:2.65rem;display:grid;place-items:center;}
+  .icon svg {width:1.23rem;height:1.23rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
+  #send {background:#78e6db;color:#062c34;border-color:#78e6db;border-radius:50%;width:2.65rem;height:2.65rem;}
+  #attach {border:0;background:#233541;border-radius:50%;width:2.45rem;min-width:2.45rem;min-height:2.45rem;}
+  .history {display:flex;gap:.45rem;position:absolute;z-index:2;right:.7rem;top:3.72rem;
+    background:#152330;border:1px solid var(--edge);padding:.5rem;border-radius:.85rem;max-width:calc(100vw - 1.4rem);}
+  .history select {min-width:0; max-width:50vw;}
+  #messages {overflow:auto; min-width:0; overscroll-behavior:contain; padding:.15rem .1rem .75rem;}
+  #timeline {display:flex;flex-direction:column;gap:.72rem;}
+  .row {display:flex;flex-direction:column;align-items:flex-start;}
+  .row.user {align-items:flex-end;}
+  article {max-width:min(86%,38rem);box-sizing:border-box;border-radius:1.2rem 1.2rem 1.2rem .38rem;
+    white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.48;padding:.65rem .85rem;background:#1a2938;}
+  .row.user article {background:#125d63;border-radius:1.2rem 1.2rem .38rem 1.2rem;}
+  .message-meta {font-size:.76rem;color:#cbd9ac;margin:.2rem .28rem 0;}
+  .typing {display:flex;align-items:center;gap:.42rem;width:fit-content;background:#1a2938;border-radius:1.25rem 1.25rem 1.25rem .4rem;
+    padding:.35rem .65rem .35rem .42rem;margin:.75rem 0 .1rem;}
+  .badge-eve {width:1.6rem;height:1.6rem;}
+  .typing i {width:.42rem;height:.42rem;background:var(--accent);border-radius:50%;opacity:.4;
+    animation:eve-ha-pulse 1.35s ease-in-out infinite;}
+  .typing i:nth-of-type(2){animation-delay:.17s;} .typing i:nth-of-type(3){animation-delay:.34s;}
+  @keyframes eve-ha-pulse {0%,60%,100% {opacity:.35;transform:translateY(0)} 30% {opacity:1;transform:translateY(-.22rem)}}
+  @media(prefers-reduced-motion:reduce){.typing i {animation:none;opacity:.72}}
+  a {color:#b4fffc;}
+  form {display:grid;gap:.4rem;}
+  .composer {background:#192734;border:1px solid var(--edge);border-radius:1.65rem;align-items:flex-end;padding:.34rem;}
+  textarea {box-sizing:border-box;flex:1;min-width:0;resize:none;background:transparent;border:0;min-height:2.4rem;max-height:8rem;
+    padding:.52rem .1rem .38rem;font:inherit;}
+  textarea::placeholder {color:var(--muted);}
+  #status {margin:0;color:var(--muted);font-size:.82rem;}
+  #status:empty {display:none;}
+  .actions {justify-content:flex-end;min-height:0;}
+  .actions:has(button:not([hidden])) {margin:.04rem .22rem 0;}
+  .actions button,.photo-menu button {font-size:.81rem;min-height:2.1rem;padding:.3rem .65rem;border-radius:1rem;}
+  .attachments:empty {display:none;}
+  .attachments {overflow:auto;padding:.1rem .25rem;}
+  .draft-photo {position:relative;flex:none;width:3.55rem;height:3.55rem;}
+  .draft-photo img {width:100%;height:100%;object-fit:cover;border-radius:.65rem;}
+  .draft-photo button {position:absolute;right:0;top:0;padding:0;min-width:1.5rem;min-height:1.5rem;border-radius:50%;background:#10212c;}
+  .message-images:empty {display:none;}
+  .message-images {display:flex;gap:.4rem;flex-wrap:wrap;margin:.1rem 0 .28rem;}
+  .message-images img {max-width:100%;max-height:18rem;object-fit:contain;display:block;border-radius:.7rem;}
+  .message-images button {min-height:2.2rem;padding:0;overflow:hidden;border:0;background:transparent;}
+  dialog {border:0;padding:.6rem;border-radius:1rem;background:#0b141f; color:#eee;max-width:calc(100vw - 1.2rem);}
+  dialog::backdrop {background:#000b;}
+  dialog img {display:block;max-width:84vw;max-height:80vh;object-fit:contain;}
+  dialog button {display:block;margin:.42rem 0 0 auto;}
+</style>
+<main>
+  <header><ha-menu-button></ha-menu-button>
+    <div class="brand"><div class="emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.8 9.2 23 12 14.8 14.8 12 23 9.2 14.8 1 12 9.2 9.2z"/></svg></div>
+      <div><h1>EVE</h1><small id="chatTitle">Unterhaltung</small></div>
+    </div>
+    <button class="icon" type="button" id="historyToggle" aria-label="Unterhaltungen" aria-expanded="false" aria-controls="history"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h10"/></svg></button>
+    <div id="history" class="history" hidden><select id="chats" aria-label="Meine EVE-Unterhaltungen"></select>
+      <button type="button" id="new">Neuer Chat</button></div>
+  </header>
+  <section id="messages" role="log" aria-label="Unterhaltung"><div id="timeline"></div>
+    <div class="typing" id="typing" role="status" aria-label="EVE arbeitet" hidden>
+      <span class="badge-eve" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9z"/></svg></span>
+      <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+    </div>
+  </section>
+  <form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="photos" class="attachments" aria-label="Angehängte Bilder"></div>
+    <div id="photoMenu" class="photo-menu" hidden><button type="button" id="photoPick">Fotos auswählen</button>
+      <button type="button" id="photoCamera">Foto aufnehmen</button></div>
+    <input id="files" type="file" accept="image/*" multiple hidden>
+    <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+    <div class="composer">
+      <button type="button" id="attach" class="icon" aria-label="Bilder hinzufügen" aria-expanded="false" aria-controls="photoMenu" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <textarea id="draft" rows="1" placeholder="Frag EVE …" aria-label="Nachricht an EVE"></textarea>
+      <button type="submit" id="send" class="icon" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+    </div>
+    <div class="actions"><button type="button" id="direct" hidden>Jetzt senden</button>
+      <button type="button" id="cancel" hidden>Abbrechen</button></div>
+  </form>
+  <dialog id="imageView"><img id="fullImage" alt="Bild in Originalansicht">
+    <button id="closeImage" type="button">Schließen</button></dialog>
+</main>
+`;
     this.$ = (id) => this.shadowRoot.getElementById(id);
     this._drafts = new Map();
+    this._draftPhotos = [];
+    this._assets = new Map();
     this._optimistic = [];
+    this._assetObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+      for (const e of entries) if (e.isIntersecting) {
+        this._assetObserver.unobserve(e.target);
+        e.target.loadEveImage?.();
+      }
+    }, {root:this.$("messages"), rootMargin:"160px"}) : null;
+    this.$("historyToggle").onclick = () => this.toggleMenu("history", "historyToggle");
+    this.$("attach").onclick = () => this.toggleMenu("photoMenu", "attach");
+    this.$("photoPick").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("files").click(); };
+    this.$("photoCamera").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("camera").click(); };
+    for (const id of ["files","camera"]) this.$(id).onchange = ev => this.addPhotos(ev.currentTarget);
+    this.$("closeImage").onclick = () => this.$("imageView").close();
+    this.$("imageView").addEventListener("close", () => this.$("fullImage").removeAttribute("src"));
     this._generation = 0;
     this.$("new").onclick = () => this.newChat();
     this.$("chats").onchange = () => this.openChat(this.$("chats").value);
@@ -84,6 +200,10 @@ class EveChatPanel extends HTMLElement {
       this._generation++;
       this._chat = this._turn = this._receipt = null;
       this._drafts.clear();
+      this._draftPhotos = [];
+      this._assets.clear();
+      if (this.$("imageView").open) this.$("imageView").close();
+      this.updatePhotos();
       this._optimistic = [];
       this._messages = [];
       this.$("draft").value = "";
@@ -98,7 +218,7 @@ class EveChatPanel extends HTMLElement {
   set panel(value) { this._entry = value?.config?.entry_id; this.activate(); }
   set narrow(value) { this.shadowRoot.querySelector("ha-menu-button").narrow = value; }
   connectedCallback() { this.activate(); }
-  disconnectedCallback() { this._generation++; this._started = false; }
+  disconnectedCallback() { this._generation++; this._started = false; this._assetObserver?.disconnect(); }
 
   activate() {
     if (this.isConnected && this._entry && this._hass && !this._started) {
@@ -120,8 +240,92 @@ class EveChatPanel extends HTMLElement {
     field.toggleAttribute("data-waiting", waiting);
   }
 
+  toggleMenu(id, trigger, open = this.$(id).hidden) {
+    this.$(id).hidden = !open;
+    this.$(trigger).setAttribute("aria-expanded", String(open));
+  }
+
+  updatePhotos() {
+    this.$("photos").replaceChildren(...this._draftPhotos.map((photo,index) => {
+      const tile = document.createElement("div");
+      tile.className = "draft-photo";
+      const image = document.createElement("img");
+      image.src = photo;
+      image.alt = "Bildvorschau";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", "Bild entfernen");
+      remove.onclick = () => {
+        this._draftPhotos = this._draftPhotos.filter((_,idx) => idx !== index);
+        this.updatePhotos();
+        this.controls();
+      };
+      tile.append(image,remove);
+      return tile;
+    }));
+  }
+
+  async addPhotos(input) {
+    const files = Array.from(input.files || []);
+    input.value = "";
+    if (!files.length) return;
+    if (files.length + this._draftPhotos.length > 4) {
+      this.say("Bis zu vier Bilder pro Nachricht.");
+      return;
+    }
+    const chat = this._chat, user = this._user;
+    const sameDraft = () => this._chat === chat && this._user === user;
+    this._preparing = true;
+    this.controls();
+    try {
+      const photos = await Promise.all(files.map(preparePhoto));
+      if (sameDraft() && photos.every(value => SAFE_PHOTO.test(value))) {
+        this._draftPhotos = [...this._draftPhotos,...photos];
+        this.updatePhotos();
+      }
+    } catch { if (sameDraft()) this.say("Das Bild konnte nicht geöffnet werden. Versuch es mit JPG oder PNG."); }
+    finally { this._preparing = false; this.controls(); }
+  }
+
+  imageNode(ref) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-label","Bild öffnen");
+    const image = document.createElement("img");
+    image.alt = "Bild im Chat";
+    button.append(image);
+    let known;
+    const show = value => {
+      if (SAFE_PHOTO.test(value)) { known = value; image.src = value; }
+      else { image.alt = "Bild nicht verfügbar"; }
+    };
+    button.onclick = () => {
+      if (!known || this.$("imageView").open) return;
+      this.$("fullImage").src = known;
+      this.$("imageView").showModal();
+    };
+    if (typeof ref === "string") show(ref);
+    else if (this._imagesSupported) {
+      const chat = this._chat;
+      const key = JSON.stringify([chat,ref]);
+      button.loadEveImage = () => {
+        if (!this._assets.has(key)) {
+          if (this._assets.size >= 24) this._assets.delete(this._assets.keys().next().value);
+          this._assets.set(key,this.api("asset",{conversation_id:chat,...ref})
+            .then(result => result.data_url).catch(() => { this._assets.delete(key); return ""; }));
+        }
+        this._assets.get(key).then(value => { if (button.isConnected && this._chat === chat) show(value); });
+      };
+      if (this._assetObserver) queueMicrotask(() => { if (button.isConnected) this._assetObserver.observe(button); });
+      else queueMicrotask(button.loadEveImage);
+    }
+    return button;
+  }
+
   async loadList() {
     const result = await this.api("list");
+    this._imagesSupported = result.images_supported === true;
     this.$("chats").replaceChildren(new Option("Unterhaltung auswählen", ""), ...result.conversations.map(
       (chat) => new Option(chat.title, chat.id)
     ));
@@ -141,10 +345,13 @@ class EveChatPanel extends HTMLElement {
 
   controls() {
     const running = this._turn?.status === "running";
-    const text = this.$("draft").value.trim();
-    this.$("send").disabled = !!this._sending || !text;
-    this.$("send").textContent = this._turn ? "Vormerken" : "Senden";
-    this.$("direct").hidden = !running;
+    const text = this.$("draft").value.trim(), hasPhotos = this._draftPhotos.length > 0;
+    this.$("send").disabled = !!this._sending || this._preparing || (!text && !hasPhotos);
+    this.$("send").setAttribute("aria-label", this._turn ? "Vormerken" : "Senden");
+    this.$("send").title = this._turn ? "Vormerken" : "Senden";
+    this.$("attach").hidden = !this._imagesSupported;
+    this.$("attach").disabled = !!this._sending || this._preparing;
+    this.$("direct").hidden = !running || hasPhotos;
     this.$("direct").disabled = !!this._sending || !text;
     this.$("cancel").hidden = !this._turn?.cancellable;
     this.$("cancel").disabled = !!this._cancelling;
@@ -153,33 +360,55 @@ class EveChatPanel extends HTMLElement {
 
   render() {
     const host = this.$("messages");
+    this._assetObserver?.disconnect();
     const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 100;
     const displayed = [...(this._messages || [])];
     for (const item of this._optimistic || []) {
       if (item.chat === this._chat && !displayed.some(old => old.turn_id === item.turn && old.role === "user" && old.content === item.content))
-        displayed.push({role:"user", content:item.content, turn_id:item.turn, queued:item.queued});
+        displayed.push({role:"user", content:item.content, turn_id:item.turn, queued:item.queued, images:item.images});
     }
     const turn = this._turn;
-    if (turn?.input && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "user"))
-      displayed.push({role:"user", content:turn.input, queued:turn.status === "queued"});
+    if ((turn?.input || turn?.image_count) && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "user"))
+      displayed.push({role:"user", content:turn.input, queued:turn.status === "queued",
+        images:Array.from({length:turn.image_count || 0}, (_,index) => ({turn_id:turn.turn_id,index}))});
     if (turn?.answer && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "assistant"))
       displayed.push({role:"assistant", content:turn.answer});
-    host.replaceChildren(...displayed.map(row => {
+    this.$("timeline").replaceChildren(...displayed.map(row => {
+      const wrapper = document.createElement("div");
+      wrapper.className = "row " + row.role;
       const line = document.createElement("article");
       line.className = row.role;
-      const label = document.createElement("strong");
-      label.textContent = row.role === "user" ? (row.queued ? "Du · Vorgemerkt" : "Du") : "EVE";
-      line.append(label);
-      addText(line, row.content);
-      return line;
+      line.setAttribute("aria-label", row.role === "user" ? "Deine Nachricht" : "Antwort von EVE");
+      if (row.images?.length) {
+        const images = document.createElement("div");
+        images.className = "message-images";
+        images.append(...row.images.map(ref => this.imageNode(ref)));
+        line.append(images);
+      }
+      addText(line,row.content);
+      wrapper.append(line);
+      if (row.queued) {
+        const queued = document.createElement("small");
+        queued.className = "message-meta";
+        queued.textContent = "Vorgemerkt · EVE arbeitet bereits";
+        wrapper.append(queued);
+      }
+      return wrapper;
     }));
+    this.$("typing").hidden = turn?.status !== "running" || !!turn.answer;
     if (nearBottom) host.scrollTop = host.scrollHeight;
   }
 
   async openChat(id, {keepDraft = true} = {}) {
     const generation = ++this._generation;
-    if (keepDraft && this._chat && this._chat !== id) this._drafts.set(this._chat, this.$("draft").value);
-    if (this._chat !== id) this.$("draft").value = this._drafts.get(id) || "";
+    if (keepDraft && this._chat !== id) this._drafts.set(this._chat, {text:this.$("draft").value,photos:this._draftPhotos});
+    if (this._chat !== id) {
+      const draft = this._drafts.get(id);
+      this.$("draft").value = draft?.text || "";
+      this._draftPhotos = draft?.photos || [];
+      this.updatePhotos();
+    }
+    this.toggleMenu("history", "historyToggle", false);
     this._chat = id;
     this._turn = null;
     this._messages = [];
@@ -192,11 +421,13 @@ class EveChatPanel extends HTMLElement {
       const data = await this.api("read", {conversation_id:id});
       if (generation !== this._generation) return;
       this._messages = data.messages;
+      this.$("chatTitle").textContent = data.conversation?.title ||
+        this.$("chats").selectedOptions[0]?.textContent || "Unterhaltung";
       this._turn = data.turn;
       this.render();
       this.controls();
       if (this._turn) this.watch(this._turn, generation);
-      else this.say(data.busy ? "EVE arbeitet bereits." : "Bereit.");
+      else this.say(data.busy ? "EVE arbeitet bereits." : "");
     } catch {
       if (generation === this._generation) this.say("Die Unterhaltung konnte nicht geladen werden.");
     }
@@ -216,8 +447,8 @@ class EveChatPanel extends HTMLElement {
   }
 
   async send(direct) {
-    const text = this.$("draft").value.trim();
-    if (!text || this._sending) return;
+    const text = this.$("draft").value.trim(), photos = this._draftPhotos;
+    if ((!text && !photos.length) || this._sending || this._preparing) return;
     this._sending = true;
     this.controls();
     try {
@@ -227,25 +458,28 @@ class EveChatPanel extends HTMLElement {
         await this.loadList();
       }
       const conversation_id = this._chat;
-      const turn_id = direct && this._turn?.status === "running" ? this._turn.turn_id : undefined;
-      const fingerprint = JSON.stringify([conversation_id, text, turn_id]);
+      const turn_id = direct && !photos.length && this._turn?.status === "running" ? this._turn.turn_id : undefined;
+      const fingerprint = JSON.stringify([conversation_id, text, turn_id, photos]);
       const request_id = this._receipt?.key === fingerprint ? this._receipt.id : requestId();
       this._receipt = {key:fingerprint, id:request_id};
-      const response = await this.api("send", {conversation_id, text, request_id, ...(turn_id ? {turn_id} : {})});
+      const response = await this.api("send", {conversation_id,text,request_id,
+        ...(turn_id ? {turn_id} : {}), ...(photos.length ? {images:photos} : {})});
       this._receipt = null;
       if (this.$("draft").value.trim() === text) this.$("draft").value = "";
-      this._optimistic.push({chat:conversation_id, turn:response.turn_id, content:text, queued:response.status === "queued"});
+      this._draftPhotos = this._draftPhotos.filter(photo => !photos.includes(photo));
+      this.updatePhotos();
+      this._optimistic.push({chat:conversation_id,turn:response.turn_id,content:text,images:photos,queued:response.status==="queued"});
       if (response.joined) {
         this.say("Nachricht an den laufenden Turn ergänzt.");
       } else if (response.status === "queued" && this._turn?.status === "running") {
-        this.say("EVE arbeitet bereits · Deine Nachricht ist vorgemerkt.", true);
+        this.say("");
       } else {
         this._turn = response;
         this.watch(response, this._generation);
       }
       this.render();
     } catch {
-      this.say("Annahme nicht bestätigt. Dein Text ist noch im Eingabefeld.");
+      this.say("Annahme nicht bestätigt. Dein Entwurf ist noch da.");
     } finally { this._sending = false; this.controls(); }
   }
 
@@ -256,10 +490,10 @@ class EveChatPanel extends HTMLElement {
     let current = snapshot;
     while (this.isConnected && generation === this._generation && this._watched === id) {
       this._turn = current;
-      if (current.status === "queued") this.say("EVE arbeitet bereits · Deine Nachricht ist vorgemerkt.", true);
+      if (current.status === "queued") this.say("");
       else if (current.status === "running") {
         for (const item of this._optimistic) if (item.turn === id) item.queued = false;
-        this.say("EVE bearbeitet jetzt diesen Turn …");
+        this.say("");
       }
       this.render();
       this.controls();

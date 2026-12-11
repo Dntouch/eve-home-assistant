@@ -150,4 +150,10 @@ Werkzeuge und gemeinsames Lernen werden dadurch nicht eingeschränkt. Das Panel
 braucht weder eine separate EVE-Anmeldung noch eine direkt vom iPhone erreichbare
 EVE-Adresse; HA muss den vorhandenen EVE-Agent erreichen. Für Fernzugriff bleibt
 ausschließlich die vorhandene HA-Anbindung zuständig. Die bestehende Assist-
-Sprachpipeline bleibt unverändert. Dieses Panel unterstützt zunächst Text.
+Sprachpipeline bleibt unverändert. Fotos werden angeboten, wenn der Agent zusätzlich `chat_panel_images: true`
+meldet. `send` nimmt dann bis zu vier validierte Bilder mit oder ohne Text an.
+Ein Bild wird mit dem Text im gleichen Chat angenommen bzw. vorgemerkt;
+direkte Nachträge während der Ausführung bleiben Text. `read` liefert
+Bildkennungen. `asset` liefert eine Bild-Data-URL für die autorisierte Unterhaltung
+(gespeicherte `asset_id` oder wartende `turn_id` mit Bild-`index`). Der Agent
+prüft die Chatzugehörigkeit, bevor er ein Bild ausliefert.

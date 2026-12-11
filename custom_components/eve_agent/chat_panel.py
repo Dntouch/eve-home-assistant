@@ -17,7 +17,8 @@ _ALLOWED = {
     "list": (),
     "create": (),
     "read": ("conversation_id",),
-    "send": ("conversation_id", "text", "request_id", "turn_id"),
+    "send": ("conversation_id", "text", "request_id", "turn_id", "images"),
+    "asset": ("conversation_id", "asset_id", "turn_id", "index"),
     "status": ("conversation_id", "turn_id", "version"),
     "cancel": ("conversation_id", "turn_id"),
 }
@@ -74,6 +75,8 @@ class EveChatView(HomeAssistantView):
             response = await runtime.client.request("POST", "chat", json=payload)
         except EveError:
             return self.json({"error": "EVE konnte die Chat-Anfrage nicht verarbeiten."}, status_code=502)
+        if payload["action"] == "list" and runtime.info.get("chat_panel_images") is True:
+            response = {**response, "images_supported": True}
         return self.json(response)
 
 
@@ -91,7 +94,7 @@ async def setup_chat_panel(hass, entry):
             hass.data[_REGISTERED] = True
     await panel_custom.async_register_panel(
         hass, frontend_url_path=_path(entry), webcomponent_name="eve-agent-chat-panel",
-        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=2",
+        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=3",
         config={"entry_id": entry.entry_id}, require_admin=False,
     )
 

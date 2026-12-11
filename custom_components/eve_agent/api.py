@@ -44,6 +44,8 @@ class EveClient:
                 if response.status >= 300:
                     raise EveError(f"EVE: HTTP {response.status} bei {path}")
                 limit = 16 * 1024 * 1024 if binary else 1024 * 1024
+                if path == "chat" and isinstance(kwargs.get("json"), dict) and kwargs["json"].get("action") == "asset":
+                    limit = 7 * 1024 * 1024  # Data URL for a scoped image, at most 5 MiB before Base64.
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(65536):
                     body.extend(chunk)
