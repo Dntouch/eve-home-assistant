@@ -231,6 +231,12 @@ class EveChatPanel extends HTMLElement {
   dialog {border:0;padding:.6rem;border-radius:1rem;background:#0b141f; color:#eee;max-width:calc(100vw - 1.2rem);}
   dialog::backdrop {background:#000b;}
   dialog img {display:block;max-width:84vw;max-height:80vh;object-fit:contain;}
+  #imageView[data-expanded] {position:fixed;inset:0;margin:0;width:100%;height:100%;
+    max-width:none;max-height:none;box-sizing:border-box;border-radius:0;}
+  #imageView[data-expanded] #imageStage,#imageStage:fullscreen {display:grid;grid-template-rows:minmax(0,1fr) auto;
+    height:100%;min-height:0;box-sizing:border-box;}
+  #imageStage:fullscreen {background:#0b141f;padding:1rem;}
+  #imageView[data-expanded] img,#imageStage:fullscreen img {width:100%;height:100%;min-height:0;max-width:none;max-height:none;}
   #imageView .image-tools {display:flex;justify-content:flex-end;gap:.45rem;margin-top:.45rem;}
   #imageView .image-tools a {box-sizing:border-box;border:1px solid var(--edge);
     background:#152330;border-radius:.9rem;color:inherit;text-decoration:none;}
@@ -352,16 +358,20 @@ class EveChatPanel extends HTMLElement {
     <p id="emptyHistory" class="empty-history" hidden>Noch keine Chats.</p>
     <ul id="chats" class="chat-list"></ul>
   </dialog>
-  <dialog id="imageView" aria-label="Bildansicht"><img id="fullImage" alt="Bild in Originalansicht">
+  <dialog id="imageView" aria-label="Bildansicht"><div id="imageStage"><img id="fullImage" alt="Bild in Originalansicht">
     <div class="image-tools">
       <a id="downloadImage" class="icon" aria-label="Bild herunterladen" title="Bild herunterladen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
       </a>
+      <button id="fullscreenImage" class="icon" type="button" aria-label="Vollbild öffnen" title="Vollbild öffnen" aria-pressed="false">
+        <svg id="fullscreenEnter" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg>
+        <svg id="fullscreenExit" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></svg>
+      </button>
       <button id="closeImage" class="icon" type="button" aria-label="Bildansicht schließen" title="Bildansicht schließen" autofocus>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
-  </dialog>
+  </div></dialog>
 </main>
   <figure id="brainView" aria-label="EVEs Brain-Avatar" hidden>
     <canvas id="brainCanvas" role="img" aria-label="EVEs vernetzte Erinnerungen ohne Inhalte"></canvas>
@@ -447,9 +457,46 @@ class EveChatPanel extends HTMLElement {
     this.$("photoPick").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("files").click(); };
     this.$("photoCamera").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("camera").click(); };
     for (const id of ["files","camera"]) this.$(id).onchange = ev => this.addPhotos(ev.currentTarget);
-    this.$("closeImage").onclick = () => this.$("imageView").close();
+    const imageView = this.$("imageView"), imageStage = this.$("imageStage");
+    const isFullscreen = () => this.shadowRoot.fullscreenElement === imageStage;
+    const syncFullscreen = () => {
+      const expanded = isFullscreen() || imageView.hasAttribute("data-expanded");
+      const label = expanded ? "Vollbild verlassen" : "Vollbild öffnen";
+      const button = this.$("fullscreenImage");
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.setAttribute("aria-pressed", String(expanded));
+      this.$("fullscreenEnter").hidden = expanded;
+      this.$("fullscreenExit").hidden = !expanded;
+    };
+    imageStage.addEventListener("fullscreenchange", syncFullscreen);
+    this.$("fullscreenImage").onclick = async () => {
+      if (isFullscreen()) {
+        await document.exitFullscreen().catch(() => {});
+      } else if (imageView.hasAttribute("data-expanded")) {
+        imageView.removeAttribute("data-expanded");
+      } else {
+        try {
+          if (!imageStage.requestFullscreen || document.fullscreenElement) throw new Error("Fullscreen unavailable");
+          await imageStage.requestFullscreen();
+        } catch {
+          if (imageView.open) imageView.setAttribute("data-expanded", "");
+        }
+      }
+      syncFullscreen();
+    };
+    imageView.addEventListener("cancel", event => {
+      if (!imageView.hasAttribute("data-expanded")) return;
+      event.preventDefault();
+      imageView.removeAttribute("data-expanded");
+      syncFullscreen();
+    });
+    this.$("closeImage").onclick = () => imageView.close();
     this.$("imageView").addEventListener("close", () => {
-      if (this.$("imageView").open) return;
+      if (imageView.open) return;
+      if (isFullscreen()) document.exitFullscreen().catch(() => {});
+      imageView.removeAttribute("data-expanded");
+      syncFullscreen();
       this.$("fullImage").removeAttribute("src");
       this.$("downloadImage").removeAttribute("href");
       this.$("downloadImage").removeAttribute("download");
