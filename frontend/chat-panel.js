@@ -768,7 +768,8 @@ class EveChatPanel extends HTMLElement {
     if (!this._brainRenderer) {
       this._brainRenderer = new window.EveNeuroCloud.NeuroCloudRenderer(this.$("brainCanvas"), {
         spatialShape:"anatomy", orbitMode:"sway", cameraYaw:-.12, transparentBackground:true,
-        cameraDistance:30, intensity:.92, haloStrength:.14, fogStrength:.38,
+        cameraDistance:this._brainSceneSupported ? 36 : 30, intensity:.92, haloStrength:.14, fogStrength:.38,
+        activityTimeScale:2.2, autoRotateSpeed:.014,
         densityAwareExposure:true, densityReference:460, relationStrength:2.4,
         boundedBaseBlend:true, additiveRelations:true,
         animationFps:18, continuousAmbientMotion:true, depthMotion:true,
@@ -782,19 +783,22 @@ class EveChatPanel extends HTMLElement {
     if (!this._brainRenderer.supported) return;
     this._brainRenderer.setVisible(true);
     try {
-      const snapshot = await this.api("avatar");
+      const shared = this._brainSceneSupported;
+      const snapshot = await this.api(shared ? "avatar_scene" : "avatar");
       if (generation !== this._brainGeneration || !this._brainVisible) return;
-      const signature = JSON.stringify(snapshot);
+      const signature = snapshot.scene_key || JSON.stringify(snapshot);
       if (signature !== this._brainSignature) {
-        this._brainRenderer.setData(snapshot.nodes, snapshot.edges);
+        if (shared) window.EveAvatarScene.show(this._brainRenderer, snapshot);
+        else this._brainRenderer.setData(snapshot.nodes, snapshot.edges);
         this._brainSignature = signature;
       }
-      status.textContent = snapshot.nodes.length ? "EVEs Brain-Avatar" : "Brain-Avatar: noch keine Knoten";
+      const count = shared ? snapshot.counts.nodes : snapshot.nodes.length;
+      status.textContent = count ? "EVEs Brain-Avatar" : "Brain-Avatar: noch keine Knoten";
     } catch {
       if (generation === this._brainGeneration) status.textContent = "Brain-Avatar nicht erreichbar";
     } finally {
       if (generation === this._brainGeneration && this._brainVisible)
-        this._brainTimer = setTimeout(() => this.readBrain(generation), 12000);
+        this._brainTimer = setTimeout(() => this.readBrain(generation), this._brainSceneSupported ? 5000 : 12000);
     }
   }
 
@@ -842,6 +846,7 @@ class EveChatPanel extends HTMLElement {
     const result = await this.api("list");
     this._imagesSupported = result.images_supported === true;
     this._brainSupported = result.avatar_supported === true;
+    this._brainSceneSupported = result.avatar_scene_supported === true;
     this.updateBrain();
     this._conversations = result.conversations;
     this.renderHistory();

@@ -166,3 +166,11 @@ authentifizierten Chat-Relay die Operation `avatar` abrufen. Sie liefert
 nur pseudonyme Knoten und Kanten, ohne Claim-Texte, Chatverläufe, Quellen
 oder Original-IDs. Der Avatar ist standardmäßig aus und lädt nur, wenn er
 eingeschaltet und die Ansicht aktiv ist.
+
+Die gemeinsame Web-Szene wird mit `chat_panel_avatar_scene: true`
+angezeigt. Der authentifizierte Relay-Aufruf `avatar_scene` liefert
+`eve-avatar-scene-v1`: numerische Geometriepuffer und Puls-Offsets aus dem
+Web-Renderer. Der EVE-Agent benötigt dafür ein vorhandenes Node.js im PATH
+oder einen absoluten Pfad über `EVE_AVATAR_NODE` in seiner Prozessumgebung.
+Es wird kein zusätzlicher Server benötigt. Ohne diese Fähigkeit bleibt die
+bisherige Avatar-Ansicht als Kompatibilitätsmodus verfügbar.

@@ -7,7 +7,7 @@ from textwrap import wrap
 ROOT = Path(__file__).resolve().parents[1]
 source = b"\n".join((ROOT / "frontend" / name).read_bytes() for name in (
     "vendor/neurocloud-webgl-v1.js", "vendor/marked.umd.js", "vendor/purify.min.js",
-    "chat-markdown.js", "chat-panel.js",
+    "chat-markdown.js", "brain-scene.js", "chat-panel.js",
 ))
 lines = "\n".join(f"    b{part!r}" for part in wrap(b64encode(source).decode("ascii"), 88))
 target = ROOT / "custom_components/eve_agent/chat_panel_asset.py"

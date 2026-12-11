@@ -20,12 +20,12 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_get(view.url, view.get)
         async with TestClient(TestServer(app)) as client:
-            response = await client.get(view.url + "?v=9")
+            response = await client.get(view.url + "?v=10")
             self.assertEqual(200, response.status)
             self.assertEqual("text/javascript", response.content_type)
             source = Path(__file__).resolve().parents[1] / "frontend/chat-panel.js"
             sources = ["vendor/neurocloud-webgl-v1.js", "vendor/marked.umd.js", "vendor/purify.min.js",
-                       "chat-markdown.js", "chat-panel.js"]
+                       "chat-markdown.js", "brain-scene.js", "chat-panel.js"]
             self.assertEqual(b"\n".join((source.parent / name).read_bytes() for name in sources), await response.read())
             self.assertFalse((source.parents[1] / "custom_components/eve_agent/frontend/chat-panel.js").exists())
 
@@ -62,7 +62,7 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(panel.call_args.kwargs["require_admin"])
             registered = [type(call.args[0]) for call in hass.http.register_view.call_args_list]
             self.assertEqual([EveChatAssetView, EveChatView], registered)
-            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=9"))
+            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=10"))
             hass.http.async_register_static_paths.assert_not_awaited()
             unload_chat_panel(hass,entry)
             remove.assert_called_once_with(hass,"eve-chat-abc")
