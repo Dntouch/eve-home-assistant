@@ -4,6 +4,17 @@ const paused = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const requestId = () => globalThis.crypto?.randomUUID?.() ??
   Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, "0")).join("");
 
+const messageDay = new Intl.DateTimeFormat("de-DE", {dateStyle:"long"});
+const messageTime = new Intl.DateTimeFormat("de-DE", {hour:"2-digit", minute:"2-digit"});
+
+function messageDate(value) {
+  // Persisted message timestamps carry an explicit UTC offset. The local
+  // fallback for an optimistic send is already an ISO string.
+  if (typeof value !== "string" || !value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function addText(host, input) {
   // Text is untrusted. Only explicit HTTP(S) links become anchors.
   const text = String(input ?? "");
@@ -101,6 +112,11 @@ class EveChatPanel extends HTMLElement {
   article {max-width:min(86%,38rem);box-sizing:border-box;border-radius:1.2rem 1.2rem 1.2rem .38rem;
     white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.48;padding:.65rem .85rem;background:#1a2938;}
   .row.user article {background:#125d63;border-radius:1.2rem 1.2rem .38rem 1.2rem;}
+  .date-divider {align-self:center; padding:.23rem .65rem; margin:.25rem 0 .1rem;
+    color:var(--muted); background:#152330; border:1px solid var(--edge);
+    border-radius:1rem; font-size:.75rem; line-height:1.3;}
+  .message-time {color:var(--muted); font-size:.69rem; line-height:1.2;
+    margin:.19rem .33rem 0; font-variant-numeric:tabular-nums;}
   .message-meta {font-size:.76rem;color:#cbd9ac;margin:.2rem .28rem 0;}
   .typing {display:flex;align-items:center;gap:.42rem;width:fit-content;background:#1a2938;border-radius:1.25rem 1.25rem 1.25rem .4rem;
     padding:.35rem .65rem .35rem .42rem;margin:.75rem 0 .1rem;}
@@ -443,7 +459,7 @@ class EveChatPanel extends HTMLElement {
     const displayed = [...(this._messages || [])];
     for (const item of this._optimistic || []) {
       if (item.chat === this._chat && !displayed.some(old => old.turn_id === item.turn && old.role === "user" && old.content === item.content))
-        displayed.push({role:"user", content:item.content, turn_id:item.turn, queued:item.queued, images:item.images});
+        displayed.push({role:"user", content:item.content, turn_id:item.turn, queued:item.queued, images:item.images, created_at:item.createdAt});
     }
     const turn = this._turn;
     if ((turn?.input || turn?.image_count) && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "user"))
@@ -451,7 +467,20 @@ class EveChatPanel extends HTMLElement {
         images:Array.from({length:turn.image_count || 0}, (_,index) => ({turn_id:turn.turn_id,index}))});
     if (turn?.answer && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "assistant"))
       displayed.push({role:"assistant", content:turn.answer});
-    this.$("timeline").replaceChildren(...displayed.map(row => {
+    let previousDay;
+    this.$("timeline").replaceChildren(...displayed.flatMap(row => {
+      const nodes = [];
+      const date = messageDate(row.created_at);
+      if (date) {
+        const day = messageDay.format(date);
+        if (day !== previousDay) {
+          const divider = document.createElement("div");
+          divider.className = "date-divider";
+          divider.textContent = day;
+          nodes.push(divider);
+          previousDay = day;
+        }
+      }
       const wrapper = document.createElement("div");
       wrapper.className = "row " + row.role;
       const line = document.createElement("article");
@@ -465,13 +494,21 @@ class EveChatPanel extends HTMLElement {
       }
       addText(line,row.content);
       wrapper.append(line);
+      if (date) {
+        const time = document.createElement("time");
+        time.className = "message-time";
+        time.dateTime = date.toISOString();
+        time.textContent = messageTime.format(date);
+        time.title = messageDay.format(date) + ", " + time.textContent;
+        wrapper.append(time);
+      }
       if (row.queued) {
         const queued = document.createElement("small");
         queued.className = "message-meta";
         queued.textContent = "Vorgemerkt · EVE arbeitet bereits";
         wrapper.append(queued);
       }
-      return wrapper;
+      return [...nodes, wrapper];
     }));
     this.$("typing").hidden = turn?.status !== "running" || !!turn.answer;
     if (nearBottom) host.scrollTop = host.scrollHeight;
@@ -531,6 +568,7 @@ class EveChatPanel extends HTMLElement {
     if ((!text && !photos.length) || this._sending || this._preparing) return;
     this._sending = true;
     this.controls();
+    const createdAt = new Date().toISOString();
     try {
       if (!this._chat) {
         const created = await this.api("create");
@@ -548,7 +586,7 @@ class EveChatPanel extends HTMLElement {
       if (this.$("draft").value.trim() === text) this.$("draft").value = "";
       this._draftPhotos = this._draftPhotos.filter(photo => !photos.includes(photo));
       this.updatePhotos();
-      this._optimistic.push({chat:conversation_id,turn:response.turn_id,content:text,images:photos,queued:response.status==="queued"});
+      this._optimistic.push({chat:conversation_id,turn:response.turn_id,content:text,images:photos,createdAt,queued:response.status==="queued"});
       if (response.joined) {
         this.say("Nachricht an den laufenden Turn ergänzt.");
       } else if (response.status === "queued" && this._turn?.status === "running") {
