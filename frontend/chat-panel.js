@@ -344,9 +344,11 @@ class EveChatPanel extends HTMLElement {
   .empty-history {font-size:.92rem;color:var(--muted);padding:.5rem .3rem;margin:0;}
   @container eve-panel (min-width:832px) {
     .workspace {display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(192px,var(--eve-chat-list-width,252px),min(448px,42cqi)) 12px minmax(0,1fr);}
-    .workspace[data-brain-dock] {grid-template-columns:clamp(192px,var(--eve-chat-list-width,252px),min(448px,42cqi)) 12px minmax(0,1fr) clamp(260px,19cqi,320px);}
-    #brainView {position:static;width:auto;align-self:start;margin:1rem .85rem 0 0;}
-    #brainCanvas {height:13rem;}
+    .workspace[data-brain-dock] {grid-template-columns:clamp(192px,var(--eve-chat-list-width,252px),min(448px,42cqi)) 12px minmax(0,1fr) clamp(300px,22cqi,416px);}
+    #brainView {position:static;width:auto;align-self:start;margin:1.55rem .85rem 0 0;
+      border:0;background:transparent;padding:.1rem;}
+    #brainView figcaption {text-align:center;}
+    #brainCanvas {height:clamp(17rem,34dvh,24rem);}
     #desktopHistory {box-sizing:border-box;display:flex;flex-direction:column;gap:.45rem;min-height:0;
       padding:.95rem .6rem .75rem .8rem;background:#111e2a;}
     #desktopHistory h2 {margin:.3rem .6rem .45rem;font-size:1rem;}
@@ -743,7 +745,8 @@ class EveChatPanel extends HTMLElement {
     const sidebar = this.$("desktopHistory").offsetWidth;
     // Keep room for the unchanged 55rem conversation column.
     const chatWidth = 55 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const dock = sidebar > 0 && this.clientWidth - sidebar - 12 >= chatWidth + 320;
+    const brainWidth = Math.max(300, Math.min(416, this.clientWidth * .22));
+    const dock = sidebar > 0 && this.clientWidth - sidebar - 12 >= chatWidth + brainWidth;
     const available = !!this._brainSupported && (!sidebar || dock);
     const shown = this.isConnected && available && this._brainEnabled;
     const running = shown && !document.hidden;
@@ -765,7 +768,11 @@ class EveChatPanel extends HTMLElement {
     if (!this._brainRenderer) {
       this._brainRenderer = new window.EveNeuroCloud.NeuroCloudRenderer(this.$("brainCanvas"), {
         spatialShape:"anatomy", orbitMode:"sway", cameraYaw:-.12, transparentBackground:true,
-        animationFps:15, continuousAmbientMotion:true, powerPreference:"low-power", quality:"low",
+        cameraDistance:30, intensity:.92, haloStrength:.14, fogStrength:.38,
+        densityAwareExposure:true, densityReference:460, relationStrength:2.4,
+        boundedBaseBlend:true, additiveRelations:true,
+        animationFps:18, continuousAmbientMotion:true, depthMotion:true,
+        powerPreference:"low-power", quality:"medium",
       });
       if (!this._brainRenderer.supported) {
         status.textContent = "Brain-Avatar: WebGL nicht verfügbar";
