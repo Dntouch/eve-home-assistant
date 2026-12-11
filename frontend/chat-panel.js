@@ -524,6 +524,14 @@ class EveChatPanel extends HTMLElement {
     this.shadowRoot.querySelector("form").onsubmit = (ev) => { ev.preventDefault(); this.send(false); };
     this.$("direct").onclick = () => this.send(true);
     this.$("cancel").onclick = () => this.cancel();
+    this.$("draft").addEventListener("keydown", (ev) => {
+      if (!matchMedia("(any-pointer:fine)").matches || ev.key !== "Enter" ||
+          !ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey ||
+          ev.isComposing || ev.keyCode === 229) return;
+      ev.preventDefault();
+      const send = this.$("send");
+      if (!ev.repeat && !send.disabled) send.form.requestSubmit(send);
+    });
     this.$("draft").oninput = () => this.controls();
     this.$("draft").addEventListener("focus", this._queueLayout);
     this.$("draft").addEventListener("blur", this._queueLayout);
@@ -869,7 +877,10 @@ class EveChatPanel extends HTMLElement {
     const text = this.$("draft").value.trim(), hasPhotos = this._draftPhotos.length > 0;
     this.$("send").disabled = !!this._sending || this._preparing || (!text && !hasPhotos);
     this.$("send").setAttribute("aria-label", this._turn ? "Vormerken" : "Senden");
-    this.$("send").title = this._turn ? "Vormerken" : "Senden";
+    const desktopShortcut = matchMedia("(any-pointer:fine)").matches;
+    this.$("send").title = (this._turn ? "Vormerken" : "Senden") + (desktopShortcut ? " (Umschalt+Return)" : "");
+    if (desktopShortcut) this.$("send").setAttribute("aria-keyshortcuts", "Shift+Enter");
+    else this.$("send").removeAttribute("aria-keyshortcuts");
     this.$("attach").hidden = !this._imagesSupported;
     this.$("attach").disabled = !!this._sending || this._preparing;
     this.$("direct").hidden = !running || hasPhotos;
