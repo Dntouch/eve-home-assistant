@@ -224,9 +224,11 @@ class EveChatPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `
 <style>
   :host {display:block; height:var(--eve-panel-height,100vh); height:var(--eve-panel-height,100dvh);
-    overflow:clip; box-shadow:0 var(--eve-ha-bottom,0px) 0 #0b141f; color:#e7f2fa; background:#0b141f; color-scheme:dark; font-family:var(--primary-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);
+    container:eve-panel / inline-size; overflow:clip; box-shadow:0 var(--eve-ha-bottom,0px) 0 #0b141f; color:#e7f2fa; background:#0b141f; color-scheme:dark; font-family:var(--primary-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);
     --edge:#263746; --muted:#a9bfce; --accent:#7fe7e0; }
-  main {box-sizing:border-box; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.68rem;
+  .workspace {height:100%; min-width:0;}
+  #desktopHistory,#sidebarDivider,#desktopBrand {display:none;}
+  main {min-width:0;box-sizing:border-box; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.68rem;
     max-width:55rem; height:100%; margin:auto;
     padding:.65rem .85rem calc(.75rem + var(--eve-own-bottom,env(safe-area-inset-bottom))); }
   header,.actions,.composer,.attachments,.photo-menu {display:flex; align-items:center; gap:.55rem;}
@@ -242,7 +244,7 @@ class EveChatPanel extends HTMLElement {
     justify-self:start; gap:.3rem; max-width:100%; min-width:0; text-align:left; border:0;
     background:transparent; padding:.12rem .34rem; border-radius:.6rem; min-height:2.75rem;}
   #historyToggle:hover {background:#152330;}
-  #chatTitle {display:block; font-size:.8rem; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  #chatTitle,#desktopTitle {display:block; font-size:.8rem; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   #historyToggle svg {width:.8rem;height:.8rem;fill:none;stroke:var(--muted);stroke-width:1.9;}
   [hidden] {display:none!important;}
   button,textarea {font:inherit;color:inherit;}
@@ -326,20 +328,44 @@ class EveChatPanel extends HTMLElement {
   .sheet-head {display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:0 .15rem .4rem;}
   .sheet-head h2 {margin:0;font-size:1.08rem;}
   #closeHistory {background:transparent;}
-  #chats {display:flex;flex-direction:column;gap:.3rem;overflow:auto;overscroll-behavior:contain;
+  .chat-list {display:flex;flex-direction:column;gap:.3rem;overflow:auto;overscroll-behavior:contain;
     margin:0;padding:3px;list-style:none;}
-  #chats button {width:100%;min-height:2.85rem;display:grid;grid-template-columns:minmax(0,1fr) auto;
+  .chat-list button {width:100%;min-height:2.85rem;display:grid;grid-template-columns:minmax(0,1fr) auto;
     gap:.6rem;align-items:center;text-align:left;background:transparent;border-color:transparent;}
-  #chats button:hover {background:#1b2e3c;}
-  #chats button[aria-current="true"] {background:#193840;border-color:#326368;}
+  .chat-list button:hover {background:#1b2e3c;}
+  .chat-list button[aria-current="true"] {background:#193840;border-color:#326368;}
   .chat-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .chat-check {color:var(--accent);}
-  #emptyHistory {font-size:.92rem;color:var(--muted);padding:.5rem .3rem;margin:0;}
+  .empty-history {font-size:.92rem;color:var(--muted);padding:.5rem .3rem;margin:0;}
+  @container eve-panel (min-width:832px) {
+    .workspace {display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(192px,var(--eve-chat-list-width,252px),min(448px,42cqi)) 12px minmax(0,1fr);}
+    #desktopHistory {box-sizing:border-box;display:flex;flex-direction:column;gap:.45rem;min-height:0;
+      padding:.95rem .6rem .75rem .8rem;background:#111e2a;}
+    #desktopHistory h2 {margin:.3rem .6rem .45rem;font-size:1rem;}
+    #desktopHistory .chat-list {overflow:auto;scrollbar-gutter:stable;}
+    #sidebarDivider {position:relative;display:grid;place-items:center;cursor:col-resize;touch-action:none;user-select:none;}
+    #sidebarDivider::before {content:"";position:absolute;inset:0 auto;width:1px;background:var(--edge);}
+    #sidebarDivider::after {content:"";position:relative;width:4px;height:2.2rem;border-radius:4px;background:#49626e;}
+    #sidebarDivider:hover::after,#sidebarDivider:focus-visible::after {background:var(--accent);}
+    #sidebarDivider:focus-visible {outline:1px solid var(--accent);outline-offset:-2px;}
+    #desktopBrand {display:block;padding:.12rem .34rem;}
+    #historyToggle {display:none;}
+    main {width:100%;max-width:55rem;}
+    #messages {padding-inline:.25rem 1.15rem;scrollbar-gutter:stable;}
+  }
   @media(max-width:600px) {
     #history {inset:auto 0 0; margin:0; width:100vw; border-radius:1.35rem 1.35rem 0 0;
       padding-bottom:calc(.95rem + env(safe-area-inset-bottom));}
   }
 </style>
+<div class="workspace">
+  <nav id="desktopHistory" aria-label="Deine Chats">
+    <h2>Deine Chats</h2>
+    <p id="emptyDesktopHistory" class="empty-history" hidden>Noch keine Chats.</p>
+    <ul class="chat-list" id="desktopChats"></ul>
+  </nav>
+  <div id="sidebarDivider" role="separator" aria-orientation="vertical" aria-label="Breite der Chatliste"
+    aria-controls="desktopHistory" aria-valuemin="192" aria-valuemax="448" aria-valuenow="252" tabindex="0"></div>
 <main>
   <header><ha-menu-button></ha-menu-button>
     <div class="brand"><div class="emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.8 9.2 23 12 14.8 14.8 12 23 9.2 14.8 1 12 9.2 9.2z"/></svg></div>
@@ -347,6 +373,7 @@ class EveChatPanel extends HTMLElement {
         <span class="brand-text"><span class="brand-name">EVE</span><span id="chatTitle">Neuer Chat</span></span>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
       </button>
+      <span class="brand-text" id="desktopBrand"><span class="brand-name">EVE</span><span class="chat-name" id="desktopTitle">Neuer Chat</span></span>
     </div>
     <button class="icon" type="button" id="new" aria-label="Neuer Chat" title="Neuer Chat">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5v14h14v-8M11 13l1-4 6-6 3 3-6 6-4 1Z"/></svg>
@@ -379,12 +406,13 @@ class EveChatPanel extends HTMLElement {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
-    <p id="emptyHistory" hidden>Noch keine Chats.</p>
-    <ul id="chats"></ul>
+    <p id="emptyHistory" class="empty-history" hidden>Noch keine Chats.</p>
+    <ul id="chats" class="chat-list"></ul>
   </dialog>
   <dialog id="imageView"><img id="fullImage" alt="Bild in Originalansicht">
     <button id="closeImage" type="button">Schließen</button></dialog>
 </main>
+</div>
 `;
     this.$ = (id) => this.shadowRoot.getElementById(id);
     this._queueLayout = () => {
@@ -405,6 +433,37 @@ class EveChatPanel extends HTMLElement {
       }
     }, {root:this.$("messages"), rootMargin:"160px"}) : null;
     this._conversations = [];
+    const divider = this.$("sidebarDivider");
+    const widthKey = "eve-ha-chat-sidebar-width";
+    try { this._sidebarWidth = Number(localStorage.getItem(widthKey)) || 252; }
+    catch { this._sidebarWidth = 252; }
+    const saveWidth = () => {
+      try { localStorage.setItem(widthKey, String(this._sidebarWidth)); } catch {}
+    };
+    divider.onpointerdown = (ev) => {
+      if (ev.button !== 0 || !ev.isPrimary) return;
+      divider.focus({preventScroll:true});
+      divider.setPointerCapture(ev.pointerId);
+      this._resizeStart = {x:ev.clientX, width:this.$("desktopHistory").offsetWidth};
+      ev.preventDefault();
+    };
+    divider.onpointermove = (ev) => {
+      if (divider.hasPointerCapture(ev.pointerId) && this._resizeStart)
+        this.setSidebarWidth(this._resizeStart.width + ev.clientX - this._resizeStart.x);
+    };
+    divider.onlostpointercapture = () => {
+      this._resizeStart = null;
+      saveWidth();
+    };
+    divider.onkeydown = (ev) => {
+      const current = this.$("desktopHistory").offsetWidth;
+      const widths = {ArrowLeft:current-16, ArrowRight:current+16, Home:192, End:448};
+      if (!Object.hasOwn(widths, ev.key)) return;
+      ev.preventDefault();
+      this.setSidebarWidth(widths[ev.key]);
+      saveWidth();
+    };
+    this._paneObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.syncSidebar()) : null;
     const history = this.$("history");
     this.$("historyToggle").onclick = () => {
       if (history.open) return;
@@ -470,6 +529,8 @@ class EveChatPanel extends HTMLElement {
     window.visualViewport?.addEventListener("resize", this._queueLayout);
     window.visualViewport?.addEventListener("scroll", this._queueLayout);
     this._queueLayout();
+    this._paneObserver?.observe(this);
+    this.syncSidebar();
     this.activate();
   }
 
@@ -484,6 +545,7 @@ class EveChatPanel extends HTMLElement {
     this._generation++;
     this._started = false;
     this._assetObserver?.disconnect();
+    this._paneObserver?.disconnect();
   }
 
   fitViewport() {
@@ -633,32 +695,53 @@ class EveChatPanel extends HTMLElement {
     return button;
   }
 
+  syncSidebar() {
+    const max = Math.min(448, Math.floor(this.clientWidth * .42));
+    const divider = this.$("sidebarDivider");
+    this.style.setProperty("--eve-chat-list-width", this._sidebarWidth + "px");
+    divider.setAttribute("aria-valuemax", String(Math.max(192, max)));
+    divider.setAttribute("aria-valuenow", String(Math.max(192, Math.min(this._sidebarWidth, max))));
+    if (this.$("desktopHistory").offsetWidth && this.$("history").open) this.$("history").close();
+  }
+
+  setSidebarWidth(width) {
+    this._sidebarWidth = Math.round(Math.max(192, Math.min(width, 448, this.clientWidth * .42)));
+    this.syncSidebar();
+  }
+
   renderHistory() {
-    this.$("chatTitle").textContent = this._conversations.find(chat => chat.id === this._chat)?.title ||
+    this.$("chatTitle").textContent = this.$("desktopTitle").textContent = this._conversations.find(chat => chat.id === this._chat)?.title ||
       (this._chat ? "Unterhaltung" : "Neuer Chat");
-    this.$("emptyHistory").hidden = this._conversations.length > 0;
-    this.$("chats").replaceChildren(...this._conversations.map(chat => {
+    for (const id of ["emptyHistory","emptyDesktopHistory"]) this.$(id).hidden = this._conversations.length > 0;
+    for (const id of ["chats","desktopChats"]) {
+      const list = this.$(id), scroll = list.scrollTop, focused = this.shadowRoot.activeElement?.dataset?.chatId;
+      list.replaceChildren(...this._conversations.map(chat => {
       const row = document.createElement("li"), button = document.createElement("button");
-      button.type = "button";
-      const title = document.createElement("span");
-      title.className = "chat-name";
-      title.textContent = chat.title || "Unterhaltung";
-      button.append(title);
-      if (chat.id === this._chat) {
-        button.setAttribute("aria-current", "true");
-        const check = document.createElement("span");
-        check.className = "chat-check";
-        check.textContent = "✓";
-        check.setAttribute("aria-hidden", "true");
-        button.append(check);
-      }
-      button.onclick = () => {
-        this.$("history").close();
-        if (chat.id !== this._chat && !this._sending) this.openChat(chat.id);
-      };
-      row.append(button);
-      return row;
-    }));
+        button.type = "button";
+        button.dataset.chatId = chat.id;
+        const title = document.createElement("span");
+        title.className = "chat-name";
+        title.textContent = chat.title || "Unterhaltung";
+        button.append(title);
+        if (chat.id === this._chat) {
+          button.setAttribute("aria-current", "true");
+          const check = document.createElement("span");
+          check.className = "chat-check";
+          check.textContent = "✓";
+          check.setAttribute("aria-hidden", "true");
+          button.append(check);
+        }
+        button.onclick = () => {
+          if (this.$("history").open) this.$("history").close();
+          if (chat.id !== this._chat && !this._sending) this.openChat(chat.id);
+        };
+        row.append(button);
+        return row;
+      }));
+      list.scrollTop = scroll;
+      if (focused && list.clientWidth) Array.from(list.querySelectorAll("button"))
+        .find(button => button.dataset.chatId === focused)?.focus({preventScroll:true});
+    }
   }
 
   async loadList() {

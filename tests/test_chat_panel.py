@@ -20,7 +20,7 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_get(view.url, view.get)
         async with TestClient(TestServer(app)) as client:
-            response = await client.get(view.url + "?v=5")
+            response = await client.get(view.url + "?v=6")
             self.assertEqual(200, response.status)
             self.assertEqual("text/javascript", response.content_type)
             source = Path(__file__).resolve().parents[1] / "frontend/chat-panel.js"
@@ -60,7 +60,7 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(panel.call_args.kwargs["require_admin"])
             registered = [type(call.args[0]) for call in hass.http.register_view.call_args_list]
             self.assertEqual([EveChatAssetView, EveChatView], registered)
-            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=5"))
+            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=6"))
             hass.http.async_register_static_paths.assert_not_awaited()
             unload_chat_panel(hass,entry)
             remove.assert_called_once_with(hass,"eve-chat-abc")
