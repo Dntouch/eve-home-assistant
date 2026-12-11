@@ -4,7 +4,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const js = fs.readFileSync(path.join(__dirname,"../custom_components/eve_agent/frontend/chat-panel.js"));
+const js = fs.readFileSync(process.env.EVE_PANEL_JS || path.join(__dirname,"../frontend/chat-panel.js"));
 
 test("mobile panel uses the HA API, shows queued messages, and allows own direct input", async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]});

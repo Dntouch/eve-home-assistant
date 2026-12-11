@@ -68,3 +68,11 @@ nicht in dieses Repository oder in Release-Archive.
   `/api/assist/info`. Ohne ihn bleiben die bisherigen Assist-Funktionen nutzbar.
 - Lokale Tests mit HA 2026.10.2, synthetischen Konten und Chromium sind grün.
   Ein Update in einer echten HA-Installation und ein iPhone-Test stehen noch aus.
+
+## 0.3.0-beta.2: Ladevorgang des Panels
+
+- In Beta 1 lieferten manche Installationen HTTP 404 für das Panel-JavaScript.
+  Das Modul wird nun direkt aus dem installierten Python-Paket über eine eigene
+  HA-Route ausgeliefert. Kein erneutes Backend-Update nötig.
+- Bei JS-Änderungen `python scripts/build_chat_panel.py` ausführen und, wenn
+  nötig, den Abfrageparameter der Modul-URL erhöhen.

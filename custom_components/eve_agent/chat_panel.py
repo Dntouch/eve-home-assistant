@@ -1,13 +1,13 @@
 """HA-hosted EVE chat; never expose the EVE token to the browser."""
 from asyncio import Lock
-from pathlib import Path
 
 from aiohttp import web
 from homeassistant.components import frontend, panel_custom
-from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.const import KEY_HASS_USER
 
 from .api import EveError
+from .chat_panel_asset import JAVASCRIPT
 from .const import DOMAIN
 
 _STATIC_URL = "/eve_agent_assets/chat-panel.js"
@@ -35,6 +35,17 @@ def relay_payload(user, entry_id, data):
     fields = {key: data[key] for key in _ALLOWED[action] if key in data}
     return dict(fields, action=action, entry_id=entry_id, user_id=user.id,
                 display_name=str(user.name or "Home Assistant"))
+
+
+class EveChatAssetView(HomeAssistantView):
+    """Serve the bundled, non-user-specific JavaScript without a filesystem path."""
+    url = _STATIC_URL
+    name = "api:eve_agent:chat_asset"
+    requires_auth = False
+
+    async def get(self, request):
+        return web.Response(body=JAVASCRIPT, content_type="text/javascript", charset="utf-8",
+                            headers={"Cache-Control": "no-cache"})
 
 
 class EveChatView(HomeAssistantView):
@@ -75,14 +86,12 @@ async def setup_chat_panel(hass, entry):
         return
     async with hass.data.setdefault(_REGISTERED + "_lock", Lock()):
         if not hass.data.get(_REGISTERED):
-            await hass.http.async_register_static_paths([
-                StaticPathConfig(_STATIC_URL, str(Path(__file__).parent / "frontend" / "chat-panel.js"), False)
-            ])
+            hass.http.register_view(EveChatAssetView())
             hass.http.register_view(EveChatView(hass))
             hass.data[_REGISTERED] = True
     await panel_custom.async_register_panel(
         hass, frontend_url_path=_path(entry), webcomponent_name="eve-agent-chat-panel",
-        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=1",
+        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=2",
         config={"entry_id": entry.entry_id}, require_admin=False,
     )
 

@@ -1,16 +1,32 @@
 """Real Home Assistant imports; no production HA instance."""
 from types import SimpleNamespace
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 from homeassistant.components.http.const import KEY_HASS_USER
 
-from custom_components.eve_agent.chat_panel import EveChatView, relay_payload, setup_chat_panel, unload_chat_panel
+from custom_components.eve_agent.chat_panel import (
+    EveChatAssetView, EveChatView, relay_payload, setup_chat_panel, unload_chat_panel,
+)
 
 
 class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
+    async def test_exact_module_url_serves_javascript_even_without_installed_frontend_folder(self):
+        view = EveChatAssetView()
+        app = web.Application()
+        app.router.add_get(view.url, view.get)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get(view.url + "?v=2")
+            self.assertEqual(200, response.status)
+            self.assertEqual("text/javascript", response.content_type)
+            source = Path(__file__).resolve().parents[1] / "frontend/chat-panel.js"
+            self.assertEqual(source.read_bytes(), await response.read())
+            self.assertFalse((source.parents[1] / "custom_components/eve_agent/frontend/chat-panel.js").exists())
+
     async def test_real_view_uses_ha_user_and_never_relays_client_identity(self):
         client = SimpleNamespace(request=AsyncMock(return_value={"conversations":[]}))
         entry = SimpleNamespace(entry_id="entry", domain="eve_agent",
@@ -42,7 +58,10 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             panel.assert_awaited_once()
             self.assertEqual("eve-chat-abc",panel.call_args.kwargs["frontend_url_path"])
             self.assertFalse(panel.call_args.kwargs["require_admin"])
-            hass.http.async_register_static_paths.assert_awaited_once()
+            registered = [type(call.args[0]) for call in hass.http.register_view.call_args_list]
+            self.assertEqual([EveChatAssetView, EveChatView], registered)
+            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=2"))
+            hass.http.async_register_static_paths.assert_not_awaited()
             unload_chat_panel(hass,entry)
             remove.assert_called_once_with(hass,"eve-chat-abc")
 
