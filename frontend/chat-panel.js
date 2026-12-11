@@ -33,6 +33,153 @@ function addText(host, input) {
   host.append(document.createTextNode(text.slice(end)));
 }
 
+// Deliberately render a small Markdown subset through DOM nodes. EVE's text
+// is untrusted: raw HTML and remote image embeds are never inserted.
+const inlineMarkdown = /(<\/?[A-Za-z][^<>\n]*>)|(!?)\[([^\]\n]+)\]\((https?:\/\/[^\s<>()]+)\)|(\x60+)([^\x60\n]+)\5(?!\x60)|\*\*(?=\S)([^\n]+?\S|\S)\*\*|__(?=\S)([^\n]+?\S|\S)__|\*(?=\S)([^*\n]+?)\*|(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]+?)_(?![\p{L}\p{N}_])|(https?:\/\/[^\s<>()]+[^\s<>().,;!?])/gu;
+
+function appendInline(host, source, depth = 0) {
+  if (depth >= 4) {
+    host.append(document.createTextNode(source));
+    return;
+  }
+  let end = 0;
+  for (const match of source.matchAll(inlineMarkdown)) {
+    host.append(document.createTextNode(source.slice(end, match.index)));
+    const [, rawTag, image, label, href, ticks, code, stars, underscores, italic, prefix, underItalic, plainLink] = match;
+    if (rawTag) {
+      host.append(document.createTextNode(rawTag));
+    } else if (href || plainLink) {
+      const link = document.createElement("a");
+      link.href = href || plainLink;
+      link.textContent = label || plainLink;
+      if (image) link.setAttribute("aria-label", "Bildlink: " + label);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      host.append(link);
+    } else if (ticks) {
+      const node = document.createElement("code");
+      node.textContent = code;
+      host.append(node);
+    } else {
+      if (prefix) host.append(document.createTextNode(prefix));
+      const node = document.createElement(stars || underscores ? "strong" : "em");
+      appendInline(node, stars || underscores || italic || underItalic, depth + 1);
+      host.append(node);
+    }
+    end = match.index + match[0].length;
+  }
+  host.append(document.createTextNode(source.slice(end)));
+}
+
+function appendMarkdown(host, text) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const listItem = /^ {0,3}(?:([-+*])|(\d{1,9})[.)])[ \t]+(.*)$/;
+  const fence = /^ {0,3}(\x60{3,}|~{3,})[^\n]*$/;
+  const heading = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
+  const quote = /^ {0,3}>[ \t]?(.*)$/;
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i++];
+    if (!line.trim()) continue;
+    const opening = line.match(fence);
+    const item = line.match(listItem);
+    const header = line.match(heading);
+    const citation = line.match(quote);
+    if (opening) {
+      const marker = opening[1];
+      const closing = new RegExp("^ {0,3}" + marker[0] + "{" + marker.length + ",}[ \\t]*$");
+      const content = [];
+      while (i < lines.length && !closing.test(lines[i])) content.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre"), code = document.createElement("code");
+      code.textContent = content.join("\n");
+      pre.append(code);
+      host.append(pre);
+    } else if (item) {
+      const ordered = Boolean(item[2]);
+      const list = document.createElement(ordered ? "ol" : "ul");
+      if (ordered) list.start = Number(item[2]);
+      let next = item;
+      do {
+        const li = document.createElement("li");
+        appendInline(li, next[3]);
+        list.append(li);
+        next = lines[i]?.match(listItem);
+        if (!next || Boolean(next[2]) !== ordered) break;
+        i++;
+      } while (true);
+      host.append(list);
+    } else if (header || citation) {
+      const node = document.createElement(header ? "h" + header[1].length : "blockquote");
+      const body = [header ? header[2] : citation[1]];
+      if (citation) {
+        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].match(quote)[1]);
+      }
+      appendInline(node, body.join("\n"));
+      host.append(node);
+    } else {
+      const paragraph = document.createElement("p"), body = [line];
+      while (i < lines.length && lines[i].trim() && ![fence,listItem,heading,quote].some(re => re.test(lines[i]))) {
+        body.push(lines[i++]);
+      }
+      appendInline(paragraph, body.join("\n"));
+      host.append(paragraph);
+    }
+  }
+}
+
+function linkPreview(url) {
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  const host = url.hostname;
+  let videoId;
+  if (host === "youtu.be") videoId = url.pathname.split("/")[1];
+  if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(host)) {
+    if (url.pathname === "/watch") videoId = url.searchParams.get("v");
+    else videoId = url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/)?.[1];
+  }
+  if (/^[A-Za-z0-9_-]{11}$/.test(videoId || "")) {
+    // Thumbnail URL form documented in the YouTube Data API examples.
+    return {title:"YouTube-Video", source:"https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"};
+  }
+  if (/\.(?:png|jpe?g|gif|webp|avif)$/i.test(url.pathname)) {
+    return {title:"Bildlink", source:url.href};
+  }
+  return null;
+}
+
+function buildLinkPreview(link, preview) {
+  const box = document.createElement("aside"), meta = document.createElement("div");
+  box.className = "link-preview";
+  const label = link.cloneNode(false);
+  label.textContent = preview.title;
+  const host = document.createElement("small");
+  host.textContent = new URL(link.href).hostname;
+  meta.append(label, host);
+  const load = document.createElement("button");
+  load.type = "button";
+  load.textContent = "Vorschau laden";
+  load.onclick = () => {
+    load.disabled = true;
+    load.textContent = "Lädt …";
+    const image = document.createElement("img");
+    image.alt = preview.title === "YouTube-Video" ? "YouTube-Vorschaubild" : "Bildvorschau";
+    image.referrerPolicy = "no-referrer";
+    image.decoding = "async";
+    image.onload = () => {
+      const open = link.cloneNode(false);
+      open.append(image);
+      load.replaceWith(open);
+    };
+    image.onerror = () => {
+      const unavailable = document.createElement("small");
+      unavailable.textContent = "Vorschau nicht verfügbar";
+      load.replaceWith(unavailable);
+    };
+    image.src = preview.source;
+  };
+  box.append(meta, load);
+  return box;
+}
+
 const MAX_PHOTO_BYTES = 1_500_000;
 const SAFE_PHOTO = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
@@ -111,6 +258,27 @@ class EveChatPanel extends HTMLElement {
   .row.user {align-items:flex-end;}
   article {max-width:min(86%,38rem);box-sizing:border-box;border-radius:1.2rem 1.2rem 1.2rem .38rem;
     white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.48;padding:.65rem .85rem;background:#1a2938;}
+  article.formatted {white-space:normal;}
+  .formatted p,.formatted li,.formatted blockquote {white-space:pre-wrap;}
+  .formatted > :not(.message-images, .link-previews) {margin:0 0 .58rem;}
+  .formatted > :last-child {margin-bottom:0;}
+  .formatted ul,.formatted ol {padding-inline-start:1.55rem;}
+  .formatted li + li {margin-top:.2rem;}
+  .formatted h1,.formatted h2,.formatted h3,.formatted h4,.formatted h5,.formatted h6 {
+    font-size:1.05em; letter-spacing:normal;}
+  .formatted blockquote {border-inline-start:2px solid #547985;padding-inline-start:.6rem;color:#c7dce8;}
+  .formatted code {font-family:ui-monospace,monospace;font-size:.88em;background:#0e1b28;padding:.08rem .25rem;border-radius:.28rem;}
+  .formatted pre {background:#0e1b28;border:1px solid var(--edge);border-radius:.58rem;
+    padding:.58rem;overflow:auto;white-space:pre;overflow-wrap:normal;max-width:100%;}
+  .formatted pre > code {display:block;padding:0;white-space:inherit;}
+  .link-previews:not(:empty) {display:grid;gap:.45rem;margin-top:.62rem;}
+  .link-preview {background:#0e1c29;border:1px solid #33505f;border-radius:.72rem;
+    padding:.48rem .6rem;display:grid;gap:.4rem;white-space:normal;}
+  .link-preview a {display:block;text-decoration:none;}
+  .link-preview a:hover {text-decoration:underline;}
+  .link-preview small {color:var(--muted);font-size:.74rem;overflow-wrap:anywhere;}
+  .link-preview button {justify-self:start;min-height:2.35rem;font-size:.81rem;padding:.2rem .65rem;}
+  .link-preview img {display:block;max-width:100%;max-height:14rem;border-radius:.45rem;object-fit:contain;}
   .row.user article {background:#125d63;border-radius:1.2rem 1.2rem .38rem 1.2rem;}
   .date-divider {align-self:center; padding:.23rem .65rem; margin:.25rem 0 .1rem;
     color:var(--muted); background:#152330; border:1px solid var(--edge);
@@ -221,6 +389,7 @@ class EveChatPanel extends HTMLElement {
     this._drafts = new Map();
     this._draftPhotos = [];
     this._assets = new Map();
+    this._linkCards = new Map();
     this._optimistic = [];
     this._assetObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
       for (const e of entries) if (e.isIntersecting) {
@@ -270,6 +439,7 @@ class EveChatPanel extends HTMLElement {
       this._drafts.clear();
       this._draftPhotos = [];
       this._assets.clear();
+      this._linkCards.clear();
       if (this.$("imageView").open) this.$("imageView").close();
       this.updatePhotos();
       this._optimistic = [];
@@ -468,7 +638,8 @@ class EveChatPanel extends HTMLElement {
     if (turn?.answer && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "assistant"))
       displayed.push({role:"assistant", content:turn.answer});
     let previousDay;
-    this.$("timeline").replaceChildren(...displayed.flatMap(row => {
+    const cards = new Map();
+    this.$("timeline").replaceChildren(...displayed.flatMap((row, index) => {
       const nodes = [];
       const date = messageDate(row.created_at);
       if (date) {
@@ -492,7 +663,26 @@ class EveChatPanel extends HTMLElement {
         images.append(...row.images.map(ref => this.imageNode(ref)));
         line.append(images);
       }
-      addText(line,row.content);
+      if (row.role === "assistant") {
+        line.classList.add("formatted");
+        appendMarkdown(line, row.content);
+      } else {
+        addText(line, row.content);
+      }
+      const previews = document.createElement("div");
+      previews.className = "link-previews";
+      const seen = new Set();
+      for (const link of line.querySelectorAll("a[href]")) {
+        const url = new URL(link.href), preview = linkPreview(url);
+        if (!preview || seen.has(preview.source)) continue;
+        seen.add(preview.source);
+        const key = JSON.stringify([row.id ?? row.turn_id ?? index, row.role, url.href]);
+        const card = this._linkCards.get(key) || buildLinkPreview(link, preview);
+        cards.set(key, card);
+        previews.append(card);
+        if (seen.size >= 2) break;
+      }
+      if (previews.childElementCount) line.append(previews);
       wrapper.append(line);
       if (date) {
         const time = document.createElement("time");
@@ -510,6 +700,7 @@ class EveChatPanel extends HTMLElement {
       }
       return [...nodes, wrapper];
     }));
+    this._linkCards = cards;
     this.$("typing").hidden = turn?.status !== "running" || !!turn.answer;
     if (nearBottom) host.scrollTop = host.scrollHeight;
   }
@@ -518,6 +709,7 @@ class EveChatPanel extends HTMLElement {
     const generation = ++this._generation;
     if (keepDraft && this._chat !== id) this._drafts.set(this._chat, {text:this.$("draft").value,photos:this._draftPhotos});
     if (this._chat !== id) {
+      this._linkCards.clear();
       const draft = this._drafts.get(id);
       this.$("draft").value = draft?.text || "";
       this._draftPhotos = draft?.photos || [];
