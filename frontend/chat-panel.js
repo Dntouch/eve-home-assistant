@@ -87,6 +87,28 @@ function buildLinkPreview(link, preview) {
 }
 
 const MAX_PHOTO_BYTES = 1_500_000;
+const DICTATION_SECONDS = 60;
+const DICTATION_RATE = 16000;
+
+async function dictationPCM(parts, mimeType) {
+  const blob = new Blob(parts, {type:mimeType});
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const decoded = await new Offline(1, 1, DICTATION_RATE).decodeAudioData(await blob.arrayBuffer());
+  const length = Math.min(DICTATION_SECONDS * DICTATION_RATE, Math.round(decoded.duration * DICTATION_RATE));
+  if (!length) throw new Error("Keine Audioaufnahme");
+  const ctx = new Offline(1, length, DICTATION_RATE);
+  const source = ctx.createBufferSource();
+  source.buffer = decoded;
+  source.connect(ctx.destination);
+  source.start();
+  const audio = (await ctx.startRendering()).getChannelData(0);
+  const pcm = new DataView(new ArrayBuffer(length * 2));
+  for (let i=0;i<length;i++) {
+    const sample = Math.max(-1, Math.min(1, audio[i]));
+    pcm.setInt16(i*2, sample * (sample < 0 ? 32768 : 32767), true);
+  }
+  return (await dataURL(new Blob([pcm.buffer]))).split(",")[1];
+}
 const SAFE_PHOTO = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
 function dataURL(file) {
@@ -211,7 +233,16 @@ class EveChatPanel extends HTMLElement {
   a {color:#b4fffc;}
   form {display:grid;gap:.4rem;}
   .composer {background:#192734;border:1px solid var(--edge);border-radius:1.65rem;align-items:flex-end;padding:.34rem;}
-  textarea {box-sizing:border-box;flex:1;min-width:0;resize:none;background:transparent;border:0;min-height:2.4rem;max-height:8rem;
+  .composer[data-expanded] {flex-wrap:wrap;row-gap:.2rem;}
+  .composer[data-expanded] textarea {order:-1;flex:0 0 100%;padding-inline:.65rem;}
+  #dictate,.composer[data-expanded] #dictate[hidden]+#send {margin-left:auto;}
+  #dictate[data-recording] {color:#ffd3d0;background:#602d36;}
+  #dictate [data-stop],#dictate[data-recording] [data-mic] {display:none;}
+  #dictate[data-recording] [data-stop] {display:block;}
+  #draftAudioStatus {margin:0 .4rem;color:var(--muted);font-size:.82rem;}
+  #draftAudioStatus:empty {display:none;}
+  textarea {box-sizing:border-box;flex:1;min-width:0;resize:none;background:transparent;border:0;min-height:2.4rem;
+    max-height:min(9rem,max(3.2rem,calc(var(--eve-panel-height,100dvh) * .28)));overflow-y:auto;
     padding:.52rem .1rem .38rem;font:inherit;}
   textarea::placeholder {color:var(--muted);}
   #status {margin:0;color:var(--muted);font-size:.82rem;}
@@ -336,6 +367,7 @@ class EveChatPanel extends HTMLElement {
   </div></section>
   <form>
     <p id="status" role="status" aria-live="polite"></p>
+    <p id="draftAudioStatus" role="status" aria-live="polite"></p>
     <div id="photos" class="attachments" aria-label="Angehängte Bilder"></div>
     <div id="photoMenu" class="photo-menu" hidden><button type="button" id="photoPick">Fotos auswählen</button>
       <button type="button" id="photoCamera">Foto aufnehmen</button></div>
@@ -344,7 +376,11 @@ class EveChatPanel extends HTMLElement {
     <div class="composer">
       <button type="button" id="attach" class="icon" aria-label="Bilder hinzufügen" aria-expanded="false" aria-controls="photoMenu" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <textarea id="draft" rows="1" placeholder="Frag EVE …" aria-label="Nachricht an EVE"></textarea>
-      <button type="submit" id="send" class="icon" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+      <button type="button" id="dictate" class="icon" aria-label="Diktieren" title="Diktieren" hidden>
+        <svg data-mic viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg>
+        <svg data-stop viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      </button>
+      <button type="submit" id="send" class="icon" hidden aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
     </div>
     <div class="actions"><button type="button" id="direct" hidden>Jetzt senden</button>
       <button type="button" id="cancel" hidden>Abbrechen</button></div>
@@ -505,6 +541,7 @@ class EveChatPanel extends HTMLElement {
     this.$("new").onclick = () => this.newChat();
     this.shadowRoot.querySelector("form").onsubmit = (ev) => { ev.preventDefault(); this.send(false); };
     this.$("direct").onclick = () => this.send(true);
+    this.$("dictate").onclick = () => this.toggleDictation();
     this.$("cancel").onclick = () => this.cancel();
     this.$("draft").addEventListener("keydown", (ev) => {
       if (!matchMedia("(any-pointer:fine)").matches || ev.key !== "Enter" ||
@@ -530,6 +567,7 @@ class EveChatPanel extends HTMLElement {
       this._brainEnabled = false;
       this.updateBrain();
       this.renderHistory();
+      this.cancelDictation();
       this._drafts.clear();
       this._draftPhotos = [];
       this._assets.clear();
@@ -547,7 +585,12 @@ class EveChatPanel extends HTMLElement {
     this.shadowRoot.querySelector("ha-menu-button").hass = value;
     this.activate();
   }
-  set panel(value) { this._entry = value?.config?.entry_id; this.activate(); }
+  set panel(value) {
+    const entry = value?.config?.entry_id;
+    if (entry !== this._entry) this.cancelDictation();
+    this._entry = entry;
+    this.activate();
+  }
   set narrow(value) { this.shadowRoot.querySelector("ha-menu-button").narrow = value; }
   connectedCallback() {
     document.addEventListener("visibilitychange", this._brainVisibilityChange);
@@ -562,6 +605,7 @@ class EveChatPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.cancelDictation();
     document.removeEventListener("visibilitychange", this._brainVisibilityChange);
     this.updateBrain();
     this._brainRenderer?.dispose();
@@ -610,6 +654,7 @@ class EveChatPanel extends HTMLElement {
     const size = height + "px";
     if (this.style.getPropertyValue("--eve-panel-height") !== size) {
       this.style.setProperty("--eve-panel-height", size);
+      this.sizeDraft();
       if (nearBottom) history.scrollTop = history.scrollHeight;
     }
     // Focus scrolling may leave HA's outer page displaced after the keyboard
@@ -739,6 +784,7 @@ class EveChatPanel extends HTMLElement {
     divider.setAttribute("aria-valuenow", String(Math.max(192, Math.min(this._sidebarWidth, max))));
     if (this.$("desktopHistory").offsetWidth && this.$("history").open) this.$("history").close();
     this.updateBrain();
+    this.sizeDraft();
   }
 
   updateBrain() {
@@ -845,6 +891,7 @@ class EveChatPanel extends HTMLElement {
   async loadList() {
     const result = await this.api("list");
     this._imagesSupported = result.images_supported === true;
+    this._dictationSupported = result.dictation_supported === true;
     this._brainSupported = result.avatar_supported === true;
     this._brainSceneSupported = result.avatar_scene_supported === true;
     this.updateBrain();
@@ -863,10 +910,103 @@ class EveChatPanel extends HTMLElement {
     this.controls();
   }
 
+  sizeDraft() {
+    const draft = this.$("draft"), composer = draft.parentElement, history = this.$("messages");
+    if (!draft.clientWidth) return;
+    const nearBottom = history.scrollHeight - history.scrollTop - history.clientHeight < 60;
+    const priorTop = draft.scrollTop;
+    composer.removeAttribute("data-expanded");
+    draft.style.height = "auto";
+    const single = draft.clientHeight;
+    if (draft.scrollHeight > single + 1) composer.setAttribute("data-expanded", "");
+    draft.style.height = Math.max(single, draft.scrollHeight) + "px";
+    draft.scrollTop = priorTop;
+    if (nearBottom) history.scrollTop = history.scrollHeight;
+  }
+
+  cancelDictation() {
+    const current = this._dictation;
+    this._dictation = null;
+    clearTimeout(current?.timer);
+    if (current?.recorder?.state === "recording") current.recorder.stop();
+    current?.stream?.getTracks().forEach(track => track.stop());
+    this.$("draftAudioStatus").textContent = "";
+  }
+
+  async toggleDictation() {
+    const status = this.$("draftAudioStatus");
+    if (this._dictation) {
+      if (this._dictation.recorder?.state === "recording") this._dictation.recorder.stop();
+      return;
+    }
+    if (!window.isSecureContext) {
+      status.textContent = "Für das Mikrofon Home Assistant per HTTPS öffnen.";
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder ||
+        !(window.OfflineAudioContext || window.webkitOfflineAudioContext)) {
+      status.textContent = "Diese App unterstützt keine Aufnahme. Nutze das Mikrofon deiner Tastatur.";
+      return;
+    }
+    const current = {parts:[], state:"permission"};
+    this._dictation = current;
+    const owns = () => this._dictation === current && this.isConnected;
+    const finish = message => {
+      if (!owns()) return;
+      this.cancelDictation();
+      status.textContent = message;
+      this.controls();
+    };
+    this.controls();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+      if (!owns()) { stream.getTracks().forEach(track => track.stop()); return; }
+      current.stream = stream;
+      const recorder = new MediaRecorder(stream);
+      current.recorder = recorder;
+      recorder.ondataavailable = ({data}) => { if (data.size && owns()) current.parts.push(data); };
+      recorder.onerror = () => finish("Die Mikrofonaufnahme ist fehlgeschlagen.");
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        clearTimeout(current.timer);
+        if (!owns()) return;
+        current.state = "transcribing";
+        status.textContent = "Diktat wird transkribiert …";
+        this.controls();
+        try {
+          const audio = await dictationPCM(current.parts, recorder.mimeType);
+          if (!owns()) return;
+          const {text} = await this.api("dictate", {audio});
+          if (!owns()) return;
+          const draft = this.$("draft");
+          const addition = typeof text === "string" ? text.trim() : "";
+          if (addition) {
+            const separator = draft.value && !/\s$/.test(draft.value) ? " " : "";
+            draft.setRangeText(separator + addition, draft.value.length, draft.value.length, "end");
+          }
+          finish(addition ? "" : "Keine Sprache erkannt.");
+        } catch { finish("Das Diktat konnte nicht transkribiert werden."); }
+      };
+      recorder.start();
+      current.state = "recording";
+      current.timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); },
+        DICTATION_SECONDS * 1000);
+      status.textContent = "Aufnahme läuft …";
+      this.controls();
+    } catch { finish("Mikrofon nicht verfügbar oder die Berechtigung fehlt."); }
+  }
+
   controls() {
     const running = this._turn?.status === "running";
     const text = this.$("draft").value.trim(), hasPhotos = this._draftPhotos.length > 0;
-    this.$("send").disabled = !!this._sending || this._preparing || (!text && !hasPhotos);
+    this.$("send").hidden = !text && !hasPhotos;
+    this.$("send").disabled = !!this._sending || this._preparing || !!this._dictation || (!text && !hasPhotos);
+    const mic = this.$("dictate"), recording = this._dictation?.state === "recording";
+    mic.hidden = !this._dictationSupported;
+    mic.disabled = !!this._sending || (!!this._dictation && !recording);
+    mic.toggleAttribute("data-recording", recording);
+    mic.title = recording ? "Aufnahme beenden" : "Diktieren";
+    mic.setAttribute("aria-label", mic.title);
     this.$("send").setAttribute("aria-label", this._turn ? "Vormerken" : "Senden");
     const desktopShortcut = matchMedia("(any-pointer:fine)").matches;
     this.$("send").title = (this._turn ? "Vormerken" : "Senden") + (desktopShortcut ? " (Return)" : "");
@@ -875,10 +1015,11 @@ class EveChatPanel extends HTMLElement {
     this.$("attach").hidden = !this._imagesSupported;
     this.$("attach").disabled = !!this._sending || this._preparing;
     this.$("direct").hidden = !running || hasPhotos;
-    this.$("direct").disabled = !!this._sending || !text;
+    this.$("direct").disabled = !!this._sending || !!this._dictation || !text;
     this.$("cancel").hidden = !this._turn?.cancellable;
     this.$("cancel").disabled = !!this._cancelling;
     this.$("new").disabled = this.$("historyToggle").disabled = !!this._sending;
+    this.sizeDraft();
   }
 
   render() {
@@ -968,6 +1109,7 @@ class EveChatPanel extends HTMLElement {
     const generation = ++this._generation;
     if (keepDraft && this._chat !== id) this._drafts.set(this._chat, {text:this.$("draft").value,photos:this._draftPhotos});
     if (this._chat !== id) {
+      this.cancelDictation();
       this._linkCards.clear();
       const draft = this._drafts.get(id);
       this.$("draft").value = draft?.text || "";
@@ -1016,7 +1158,7 @@ class EveChatPanel extends HTMLElement {
 
   async send(direct) {
     const text = this.$("draft").value.trim(), photos = this._draftPhotos;
-    if ((!text && !photos.length) || this._sending || this._preparing) return;
+    if ((!text && !photos.length) || this._sending || this._preparing || this._dictation) return;
     this._sending = true;
     this.controls();
     const createdAt = new Date().toISOString();

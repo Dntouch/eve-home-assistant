@@ -174,3 +174,14 @@ Web-Renderer. Der EVE-Agent benötigt dafür ein vorhandenes Node.js im PATH
 oder einen absoluten Pfad über `EVE_AVATAR_NODE` in seiner Prozessumgebung.
 Es wird kein zusätzlicher Server benötigt. Ohne diese Fähigkeit bleibt die
 bisherige Avatar-Ansicht als Kompatibilitätsmodus verfügbar.
+
+### Diktat im HA-Chat
+
+Wenn die Assist-API eine STT-Sprache meldet, liefert der HA-Chat bei
+`list` zusätzlich `dictation_supported: true`. Das Panel nimmt nach
+Mikrofonfreigabe bis zu 60 Sekunden auf (HTTPS oder anderer sicherer
+Browser-Kontext). Es wandelt die Aufnahme im Browser in Mono-PCM mit 16 kHz,
+16 Bit Little Endian. Der authentifizierte HA-Relay nimmt das Base64-kodierte
+PCM in `dictate` als `audio` entgegen und ruft die bestehende EVE-STT-API
+mit der konfigurierten Sprache auf. Das Ergebnis `text` ergänzt nur den
+Entwurf; es startet keinen Turn, keine Sprachausgabe und keinen neuen Dienst.

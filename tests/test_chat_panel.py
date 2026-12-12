@@ -47,6 +47,35 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             client.request.assert_awaited_with("POST","chat",json={
                 "entry_id":"entry","action":"list","user_id":ident,"display_name":name})
 
+    async def test_dictation_uses_existing_stt_and_does_not_start_a_chat_turn(self):
+        async def transcribe(stream, language):
+            self.assertEqual(language, "de-DE")
+            self.assertEqual([chunk async for chunk in stream], [b"\x00\x01"])
+            return "EVE testet das Mikrofon."
+
+        client = SimpleNamespace(request=AsyncMock(), transcribe=AsyncMock(side_effect=transcribe))
+        entry = SimpleNamespace(entry_id="entry", domain="eve_agent",
+                                runtime_data=SimpleNamespace(client=client, info={
+                                    "chat_panel": True, "stt": {"languages": ["de-DE"]},
+                                }))
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_get_entry=lambda key: entry))
+        view = EveChatView(hass)
+
+        class Request(dict):
+            async def json(self):
+                return {"entry_id": "entry", "action": "dictate",
+                        "audio": self["audio"], "language": "ignored", "user_id": "ignored"}
+
+        with self.assertRaises(web.HTTPUnauthorized):
+            await view.post(Request(audio="AAE="))
+        user = SimpleNamespace(id="ha-user", is_active=True, name="Test")
+        for bad in ("A===", "AA==", "", "a" * 2560004):
+            self.assertEqual((await view.post(Request({KEY_HASS_USER: user}, audio=bad))).status, 400)
+        result = await view.post(Request({KEY_HASS_USER: user}, audio="AAE="))
+        self.assertEqual({"text": "EVE testet das Mikrofon."}, json.loads(result.body))
+        client.transcribe.assert_awaited_once()
+        client.request.assert_not_awaited()
+
     async def test_old_backend_keeps_assist_and_does_not_add_panel(self):
         hass=SimpleNamespace(data={},http=SimpleNamespace(async_register_static_paths=AsyncMock(),register_view=Mock()))
         info={}

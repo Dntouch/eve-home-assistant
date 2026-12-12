@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 let picture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=", "base64");
 let photoURL = "data:image/png;base64," + picture.toString("base64");
@@ -79,6 +80,7 @@ test("mobile panel uses the HA API, shows queued messages, and allows own direct
     await page.getByRole("button",{name:"Fotos auswählen"}).click();
     await (await chooser).setFiles({name:"foto.png",mimeType:"image/png",buffer:picture});
     await page.locator("#photos img").waitFor();
+    assert.equal(await page.locator("#send").isVisible(),true);
     await page.locator("#draft").fill("Was ist auf dem Bild?");
     await page.getByRole("button",{name:"Senden",exact:true}).click();
     await page.locator(".message-meta").filter({hasText:"Vorgemerkt"}).waitFor();
@@ -103,6 +105,76 @@ test("mobile panel uses the HA API, shows queued messages, and allows own direct
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();
+    if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  }
+});
+
+test("composer grows on mobile and desktop, and real browser capture only edits the draft", async () => {
+  const scratch = fs.mkdtempSync(path.join(process.env.EVE_TEST_SCRATCH || os.tmpdir(),"eve-test-mic-"));
+  const file = path.join(scratch,"signal.wav");
+  const rate=48000, samples=rate, wav=Buffer.alloc(44+samples*2);
+  wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*2,28);wav.writeUInt16LE(2,32);
+  wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(samples*2,40);
+  for(let i=0;i<samples;i++) wav.writeInt16LE(Math.round(10000*Math.sin(i*2*Math.PI*440/rate)),44+i*2);
+  fs.writeFileSync(file,wav);
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
+    args:["--no-sandbox","--use-fake-ui-for-media-stream","--use-fake-device-for-media-stream",
+          "--use-file-for-fake-audio-capture="+file]});
+  const server = http.createServer((req,res) => {
+    if (req.url === "/panel.js") return res.writeHead(200,{"Content-Type":"application/javascript"}).end(js);
+    res.writeHead(200,{"Content-Type":"text/html"}).end(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}</style><script type=module>
+      import "/panel.js";
+      const pane = document.createElement("eve-agent-chat-panel");
+      document.body.append(pane);
+      window.requests=[];
+      pane.hass={user:{id:"test"},callApi: async (method,path,data)=>{
+        window.requests.push(data);
+        if(data.action==="list") return {conversations:[],images_supported:true,dictation_supported:true};
+        if(data.action==="dictate") return {text:"Hallo EVE, das ist diktiert."};
+        throw Error(data.action);
+      }};
+      pane.panel={config:{entry_id:"test"}};
+    </script>`);
+  });
+  try {
+    await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+    for (const width of [390,1440]) {
+      const context=await browser.newContext({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390});
+      const page=await context.newPage();
+      await page.goto("http://127.0.0.1:"+server.address().port);
+      const draft=page.locator("#draft"), send=page.locator("#send"), mic=page.locator("#dictate");
+      await mic.waitFor();
+      assert.equal(await send.isVisible(),false);
+      const initial=(await draft.boundingBox()).height;
+      await draft.fill("Erste Zeile\nZweite Zeile\nDritte Zeile");
+      const grown=await draft.boundingBox();
+      assert.ok(grown.height>initial+16);
+      assert.ok((await send.boundingBox()).y>=grown.y+grown.height-1);
+      await draft.fill("Zeile\n".repeat(90));
+      assert.ok(await draft.evaluate(node=>node.scrollHeight>node.clientHeight&&node.clientHeight<=145));
+      await draft.fill("   ");
+      assert.equal(await send.isVisible(),false);
+      assert.equal((await draft.boundingBox()).height,initial);
+      if (width===390) {
+        await draft.fill("Entwurf:");
+        await mic.click();
+        await page.getByText("Aufnahme läuft …",{exact:true}).waitFor();
+        await page.waitForTimeout(420);
+        await page.getByRole("button",{name:"Aufnahme beenden"}).click();
+        await page.waitForFunction(()=>document.querySelector("eve-agent-chat-panel").shadowRoot.querySelector("#draft").value==="Entwurf: Hallo EVE, das ist diktiert.");
+        const requests=await page.evaluate(()=>window.requests);
+        assert.equal(requests.filter(r=>r.action==="send").length,0);
+        const pcm=Buffer.from(requests.find(r=>r.action==="dictate").audio,"base64");
+        assert.ok(pcm.length>=3200&&pcm.length<32000&&pcm.length%2===0);
+        assert.ok(pcm.some(value=>value!==0));
+      }
+      await context.close();
+    }
+  } finally{
+    await browser.close();
+    fs.rmSync(scratch,{recursive:true,force:true});
     if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   }
 });

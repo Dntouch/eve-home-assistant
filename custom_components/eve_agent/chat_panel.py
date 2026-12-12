@@ -1,5 +1,7 @@
 """HA-hosted EVE chat; never expose the EVE token to the browser."""
 from asyncio import Lock
+from base64 import b64decode
+from binascii import Error as Base64Error
 
 from aiohttp import web
 from homeassistant.components import frontend, panel_custom
@@ -13,9 +15,11 @@ from .const import DOMAIN
 _STATIC_URL = "/eve_agent_assets/chat-panel.js"
 _ENDPOINT = "/api/eve_agent/chat"
 _REGISTERED = DOMAIN + "_chat_registered"
+_MAX_DICTATION_BYTES = 60 * 16000 * 2
 _ALLOWED = {
     "list": (),
     "create": (),
+    "dictate": ("audio",),
     "read": ("conversation_id",),
     "send": ("conversation_id", "text", "request_id", "turn_id", "images"),
     "avatar": (),
@@ -73,6 +77,25 @@ class EveChatView(HomeAssistantView):
         if entry is None or entry.domain != DOMAIN or runtime is None or runtime.info.get("chat_panel") is not True:
             return self.json({"error": "EVE-Chat ist für diese Integration nicht verfügbar."}, status_code=404)
         payload = relay_payload(user, entry.entry_id, data)
+        languages = runtime.info.get("stt", {}).get("languages") or []
+        if payload["action"] == "dictate":
+            encoded = payload.get("audio")
+            if not languages or not isinstance(encoded, str) or not encoded or len(encoded) > (_MAX_DICTATION_BYTES + 2) // 3 * 4:
+                return self.json({"error": "Ungültige Audioaufnahme."}, status_code=400)
+            try:
+                pcm = b64decode(encoded, validate=True)
+            except (Base64Error, ValueError):
+                return self.json({"error": "Ungültige Audioaufnahme."}, status_code=400)
+            if not pcm or len(pcm) % 2 or len(pcm) > _MAX_DICTATION_BYTES:
+                return self.json({"error": "Ungültige Audioaufnahme."}, status_code=400)
+
+            async def audio():
+                yield pcm
+
+            try:
+                return self.json({"text": await runtime.client.transcribe(audio(), languages[0])})
+            except EveError:
+                return self.json({"error": "EVE konnte das Diktat nicht transkribieren."}, status_code=502)
         try:
             response = await runtime.client.request("POST", "chat", json=payload)
         except EveError:
@@ -83,6 +106,8 @@ class EveChatView(HomeAssistantView):
             response["avatar_supported"] = True
         if payload["action"] == "list" and runtime.info.get("chat_panel_images") is True:
             response = {**response, "images_supported": True}
+        if payload["action"] == "list" and languages:
+            response["dictation_supported"] = True
         return self.json(response)
 
 
