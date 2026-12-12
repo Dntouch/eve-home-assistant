@@ -178,3 +178,77 @@ test("composer grows on mobile and desktop, and real browser capture only edits 
     if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   }
 });
+
+test("mobile history opens below its title; only verified older empty chats are hidden", async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]});
+  const server = http.createServer((req,res)=>{
+    if(req.url==="/panel.js") return res.writeHead(200,{"Content-Type":"application/javascript"}).end(js);
+    res.writeHead(200,{"Content-Type":"text/html"}).end(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;padding-top:34px}</style><script type=module>
+      import "/panel.js";
+      const pane = document.createElement("eve-agent-chat-panel");
+      document.body.append(pane);
+      const conversations = [
+        {id:"current",title:"Chat mit Verlauf",message_count:2,created_at:"2026-12-10"},
+        {id:"newest",title:"Neuester leerer Chat",message_count:0,created_at:"2026-12-12"},
+        {id:"toHide",title:"Alt und leer",message_count:0,created_at:"2026-12-01"},
+        {id:"pending",title:"Vorgemerkter Chat",message_count:0,created_at:"2026-12-04"},
+        {id:"drafted",title:"Entwurf ohne Nachrichten",message_count:0,created_at:"2026-12-03"},
+        {id:"unknown",title:"Zustand nicht bestätigt",message_count:0,created_at:"2026-12-02"},
+      ];
+      window.requests=[];
+      pane._drafts.set("drafted",{text:"Nicht verlieren",photos:[]});
+      pane.hass={user:{id:"test"},callApi: async (_method,_path,data)=>{
+        window.requests.push(data);
+        if(data.action==="list") return {conversations};
+        if(data.action==="read") {
+          if(data.conversation_id==="unknown") throw Error("offline");
+          return {messages:data.conversation_id==="current"?[{role:"assistant",content:"Hallo"}]:[],
+            turn:data.conversation_id==="pending"?{status:"queued",turn_id:"q"}:null,busy:false};
+        }
+        throw Error(data.action);
+      }};
+      pane.panel={config:{entry_id:"test"}};
+    </script>`);
+  });
+  try {
+    await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+    for (const width of [320,390,1440]) {
+      const page=await browser.newPage({viewport:{width,height:720},isMobile:width!==1440,hasTouch:width!==1440});
+      await page.goto("http://127.0.0.1:"+server.address().port);
+      await page.locator("article").filter({hasText:"Hallo"}).waitFor();
+      const trigger=page.locator("#historyToggle"),dialog=page.locator("#history");
+      const wide=width===1440;
+      const list=page.locator(wide?"#desktopChats":"#chats");
+      if (wide) {
+        assert.equal(await trigger.isVisible(),false);
+      } else {
+        const anchor=await trigger.boundingBox();
+        await trigger.click();
+        await dialog.waitFor();
+        const popup=await dialog.boundingBox();
+        assert.ok(popup.y>=anchor.y+anchor.height&&popup.y<=anchor.y+anchor.height+9);
+        assert.ok(popup.x>=0&&popup.x+popup.width<=width&&popup.y+popup.height<=720);
+        assert.equal(await trigger.getAttribute("aria-expanded"),"true");
+      }
+      await list.locator('[data-chat-id="toHide"]').waitFor({state:"detached"});
+      for (const id of ["current","newest","pending","drafted","unknown"]) {
+        assert.ok(await list.locator('[data-chat-id="'+id+'"]').isVisible());
+      }
+      if (!wide) {
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        await page.waitForFunction(()=>document.querySelector("eve-agent-chat-panel").shadowRoot.querySelector("#historyToggle").getAttribute("aria-expanded")==="false");
+        assert.equal(await trigger.evaluate(n=>n.getRootNode().activeElement===n),true);
+        await trigger.click();
+      }
+      await list.getByRole("button",{name:"Entwurf ohne Nachrichten"}).click();
+      assert.equal(await page.locator("#draft").inputValue(),"Nicht verlieren");
+      const requests=await page.evaluate(()=>window.requests);
+      assert.ok(requests.every(x=>["list","read"].includes(x.action)));
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  }
+});
