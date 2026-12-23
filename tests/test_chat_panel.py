@@ -20,7 +20,7 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_get(view.url, view.get)
         async with TestClient(TestServer(app)) as client:
-            response = await client.get(view.url + "?v=10")
+            response = await client.get(view.url + "?v=11")
             self.assertEqual(200, response.status)
             self.assertEqual("text/javascript", response.content_type)
             source = Path(__file__).resolve().parents[1] / "frontend/chat-panel.js"
@@ -46,6 +46,27 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({"conversations":[]},json.loads(result.body))
             client.request.assert_awaited_with("POST","chat",json={
                 "entry_id":"entry","action":"list","user_id":ident,"display_name":name})
+
+    async def test_file_relay_uses_authenticated_identity_and_advertises_feature(self):
+        client = SimpleNamespace(request=AsyncMock(return_value={}))
+        entry = SimpleNamespace(entry_id="entry", domain="eve_agent",
+                                runtime_data=SimpleNamespace(client=client, info={
+                                    "chat_panel": True, "chat_panel_files": True}))
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_get_entry=lambda key: entry))
+        view = EveChatView(hass)
+        user = SimpleNamespace(id="real-user",name="Test",is_active=True)
+        class Request(dict):
+            async def json(self):
+                return {"entry_id":"entry", **self["payload"], "user_id":"forged"}
+        upload = {"filename":"notiz.txt","content":"data:application/octet-stream;base64,YQ=="}
+        for payload in ({"action":"send","conversation_id":"chat","request_id":"r","files":[upload]},
+                        {"action":"file","conversation_id":"chat","asset_id":"asset"},
+                        {"action":"file","conversation_id":"chat","turn_id":"turn","index":0}):
+            await view.post(Request({KEY_HASS_USER:user,"payload":payload}))
+            client.request.assert_awaited_with("POST","chat",json={
+                **payload,"entry_id":"entry","user_id":"real-user","display_name":"Test"})
+        result = await view.post(Request({KEY_HASS_USER:user,"payload":{"action":"list"}}))
+        self.assertEqual(json.loads(result.body), {"files_supported":True})
 
     async def test_dictation_uses_existing_stt_and_does_not_start_a_chat_turn(self):
         async def transcribe(stream, language):
@@ -91,7 +112,7 @@ class HAChatPanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(panel.call_args.kwargs["require_admin"])
             registered = [type(call.args[0]) for call in hass.http.register_view.call_args_list]
             self.assertEqual([EveChatAssetView, EveChatView], registered)
-            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=10"))
+            self.assertTrue(panel.call_args.kwargs["module_url"].endswith("?v=11"))
             hass.http.async_register_static_paths.assert_not_awaited()
             unload_chat_panel(hass,entry)
             remove.assert_called_once_with(hass,"eve-chat-abc")

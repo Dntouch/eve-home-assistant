@@ -252,3 +252,58 @@ test("mobile history opens below its title; only verified older empty chats are 
     if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   }
 });
+
+test("HA document picker sends file-only turn and downloads original bytes", async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]});
+  const requests = [];
+  const content = Buffer.from("Dokument mit Umlauten: äöü", "utf8");
+  const file = {filename:"Beleg.txt",content:"data:application/octet-stream;base64,"+content.toString("base64")};
+  const server = http.createServer((req,res)=>{
+    const json = x=>res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(x));
+    if(req.url==="/panel.js") return res.writeHead(200,{"Content-Type":"application/javascript"}).end(js);
+    if(req.url==="/api") {
+      let raw="";req.on("data",c=>raw+=c);
+      req.on("end",()=>{
+        const msg=JSON.parse(raw); requests.push(msg);
+        if(msg.action==="list") return json({conversations:[{id:"chat",title:"Dateitest"}],files_supported:true,images_supported:true});
+        if(msg.action==="read") return json({messages:[{role:"user",content:"Alter Beleg",files:[{asset_id:"saved",filename:file.filename,media_type:"text/plain"}]}],turn:null});
+        if(msg.action==="send") return json({joined:false,turn_id:"self",conversation_id:"chat",status:"queued",version:1,input:msg.text,file_count:1});
+        if(msg.action==="file") return json({...file,media_type:"text/plain"});
+        if(msg.action==="status") { setTimeout(()=> {if(!res.destroyed)json({turn_id:"self",status:"running",version:2});},300);return; }
+        json({});
+      }); return;
+    }
+    res.writeHead(200,{"Content-Type":"text/html"}).end(`<meta name="viewport" content="width=device-width, initial-scale=1"><script type=module>
+      import "/panel.js";
+      const pane=document.createElement("eve-agent-chat-panel"); document.body.append(pane);
+      pane.hass={user:{id:"HA_ACCOUNT"},callApi: async (method,path,data)=>(await fetch("/api",{method,body:JSON.stringify(data)})).json()};
+      pane.panel={config:{entry_id:"activeIntegration"}};
+    </script>`);
+  });
+  try {
+    await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+    const page=await browser.newPage({viewport:{width:390,height:844},acceptDownloads:true});
+    await page.goto("http://127.0.0.1:"+server.address().port);
+    const saved=page.getByRole("button",{name:"↓ Beleg.txt"});
+    await saved.waitFor();
+    let downloadPromise=page.waitForEvent("download");
+    await saved.click();
+    let download=await downloadPromise;
+    assert.equal(download.suggestedFilename(),file.filename);
+    assert.deepEqual(fs.readFileSync(await download.path()),content);
+    assert.equal(requests.find(x=>x.action==="file").asset_id,"saved");
+    await page.locator("#attach").click();
+    const chooser=page.waitForEvent("filechooser");
+    await page.getByRole("button",{name:"Dateien auswählen"}).click();
+    await (await chooser).setFiles({name:file.filename,mimeType:"text/plain",buffer:content});
+    await page.locator(".draft-file").waitFor();
+    assert.equal(await page.locator("#send").isVisible(),true);
+    await page.getByRole("button",{name:"Senden",exact:true}).click();
+    await page.getByText("Vorgemerkt",{exact:false}).waitFor();
+    const sent=requests.find(x=>x.action==="send");
+    assert.deepEqual(sent.files,[file]);
+    assert.equal(sent.text,"");
+    assert.equal(await page.locator(".draft-file").count(),0);
+    assert.equal(await page.locator("#direct").isVisible(),false);
+  } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }
+});

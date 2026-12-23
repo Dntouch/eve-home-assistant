@@ -185,3 +185,15 @@ Browser-Kontext). Es wandelt die Aufnahme im Browser in Mono-PCM mit 16 kHz,
 PCM in `dictate` als `audio` entgegen und ruft die bestehende EVE-STT-API
 mit der konfigurierten Sprache auf. Das Ergebnis `text` ergänzt nur den
 Entwurf; es startet keinen Turn, keine Sprachausgabe und keinen neuen Dienst.
+
+### Dateianhänge im Chatpanel
+`chat_panel_files: true` in `GET /info` aktiviert Dateiauswahl separat von Fotos.
+`send` kann zusätzlich `files: [{"filename":"Rechnung.pdf","content":"data:application/octet-stream;base64,…"}]` enthalten.
+Gemeinsam höchstens vier Anhänge, 5 MiB pro Datei, 17 MiB insgesamt (Fotos
+werden weiterhin vor dem Upload reduziert). Ein laufender Turn bekommt nur
+Textnachträge; Datei-Nachrichten gehen separat in die Warteschlange.
+`read` enthält `files` mit `asset_id`, Dateinamen, Typ und Größe; ein laufender
+Turn enthält `file_count`. Die Aktion `file` mit `conversation_id` und
+`asset_id` oder `turn_id` plus `index` liefert die Originaldaten als
+`{filename,content,media_type}`. Das HA-Konto bleibt alleinige
+Identitätsquelle. Der Browser lädt Binärdaten herunter statt sie auszuführen.

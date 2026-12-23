@@ -21,9 +21,10 @@ _ALLOWED = {
     "create": (),
     "dictate": ("audio",),
     "read": ("conversation_id",),
-    "send": ("conversation_id", "text", "request_id", "turn_id", "images"),
+    "send": ("conversation_id", "text", "request_id", "turn_id", "images", "files"),
     "avatar": (),
     "avatar_scene": (),
+    "file": ("conversation_id", "asset_id", "turn_id", "index"),
     "asset": ("conversation_id", "asset_id", "turn_id", "index"),
     "status": ("conversation_id", "turn_id", "version"),
     "cancel": ("conversation_id", "turn_id"),
@@ -68,7 +69,7 @@ class EveChatView(HomeAssistantView):
         if user is None or not getattr(user, "is_active", False):
             raise web.HTTPUnauthorized()
         try:
-            data = await request.json()
+            data = await (request.clone(client_max_size=25 * 1024 * 1024) if isinstance(request, web.Request) else request).json()
         except ValueError:
             return self.json({"error": "Erwartet wurde eine JSON-Anfrage."}, status_code=400)
         key = data.get("entry_id") if isinstance(data, dict) else None
@@ -106,6 +107,8 @@ class EveChatView(HomeAssistantView):
             response["avatar_supported"] = True
         if payload["action"] == "list" and runtime.info.get("chat_panel_images") is True:
             response = {**response, "images_supported": True}
+        if payload["action"] == "list" and runtime.info.get("chat_panel_files") is True:
+            response["files_supported"] = True
         if payload["action"] == "list" and languages:
             response["dictation_supported"] = True
         return self.json(response)
@@ -125,7 +128,7 @@ async def setup_chat_panel(hass, entry):
             hass.data[_REGISTERED] = True
     await panel_custom.async_register_panel(
         hass, frontend_url_path=_path(entry), webcomponent_name="eve-agent-chat-panel",
-        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=10",
+        sidebar_title="EVE", sidebar_icon="mdi:chat-outline", module_url=_STATIC_URL + "?v=11",
         config={"entry_id": entry.entry_id}, require_admin=False,
     )
 

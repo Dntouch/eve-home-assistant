@@ -87,6 +87,21 @@ function buildLinkPreview(link, preview) {
 }
 
 const MAX_PHOTO_BYTES = 1_500_000;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 17 * 1024 * 1024;
+function attachmentBytes(value) {
+  const b64 = value.slice(value.indexOf(",")+1);
+  return Math.floor(b64.length*3/4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+}
+function safeFileName(value) {
+  return typeof value === "string" && value.trim() && value.length <= 255 &&
+    value !== "." && value !== ".." && !/[\/\\\x00-\x1f\x7f]/.test(value);
+}
+async function prepareFile(file) {
+  if (!safeFileName(file.name) || !file.size || file.size > MAX_FILE_BYTES)
+    throw Error("Datei ist leer, zu groß (max. 5 MiB) oder hat einen ungültigen Namen.");
+  return {filename:file.name,content:await dataURL(new Blob([file],{type:"application/octet-stream"}))};
+}
 const DICTATION_SECONDS = 60;
 const DICTATION_RATE = 16000;
 
@@ -255,6 +270,11 @@ class EveChatPanel extends HTMLElement {
   .draft-photo {position:relative;flex:none;width:3.55rem;height:3.55rem;}
   .draft-photo img {width:100%;height:100%;object-fit:cover;border-radius:.65rem;}
   .draft-photo button {position:absolute;right:0;top:0;padding:0;min-width:1.5rem;min-height:1.5rem;border-radius:50%;background:#10212c;}
+  .draft-file {display:flex;align-items:center;gap:.45rem;flex:none;max-width:14rem;padding:.4rem;border:1px solid var(--edge);border-radius:.65rem;}
+  .draft-file span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .draft-file button {flex:none;min-width:1.6rem;min-height:1.6rem;padding:0;}
+  .message-files {display:flex;gap:.35rem;flex-wrap:wrap;margin:.1rem 0 .4rem;}
+  .file-download {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .message-images:empty {display:none;}
   .message-images {display:flex;gap:.4rem;flex-wrap:wrap;margin:.1rem 0 .28rem;}
   .message-images img {max-width:100%;max-height:18rem;object-fit:contain;display:block;border-radius:.7rem;}
@@ -368,13 +388,13 @@ class EveChatPanel extends HTMLElement {
   <form>
     <p id="status" role="status" aria-live="polite"></p>
     <p id="draftAudioStatus" role="status" aria-live="polite"></p>
-    <div id="photos" class="attachments" aria-label="Angehängte Bilder"></div>
+    <div id="photos" class="attachments" aria-label="Anhänge"></div>
     <div id="photoMenu" class="photo-menu" hidden><button type="button" id="photoPick">Fotos auswählen</button>
-      <button type="button" id="photoCamera">Foto aufnehmen</button></div>
+      <button type="button" id="photoCamera">Foto aufnehmen</button><button type="button" id="filePick" hidden>Dateien auswählen</button></div>
     <input id="files" type="file" accept="image/*" multiple hidden>
-    <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+    <input id="documents" type="file" multiple hidden><input id="camera" type="file" accept="image/*" capture="environment" hidden>
     <div class="composer">
-      <button type="button" id="attach" class="icon" aria-label="Bilder hinzufügen" aria-expanded="false" aria-controls="photoMenu" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" id="attach" class="icon" aria-label="Anhänge hinzufügen" aria-expanded="false" aria-controls="photoMenu" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <textarea id="draft" rows="1" placeholder="Frag EVE …" aria-label="Nachricht an EVE"></textarea>
       <button type="button" id="dictate" class="icon" aria-label="Diktieren" title="Diktieren" hidden>
         <svg data-mic viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg>
@@ -424,7 +444,7 @@ class EveChatPanel extends HTMLElement {
       });
     };
     this._drafts = new Map();
-    this._draftPhotos = [];
+    this._draftPhotos = []; this._draftFiles = [];
     this._assets = new Map();
     this._linkCards = new Map();
     this._optimistic = [];
@@ -499,6 +519,8 @@ class EveChatPanel extends HTMLElement {
     this.$("photoPick").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("files").click(); };
     this.$("photoCamera").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("camera").click(); };
     for (const id of ["files","camera"]) this.$(id).onchange = ev => this.addPhotos(ev.currentTarget);
+    this.$("filePick").onclick = () => { this.toggleMenu("photoMenu", "attach", false); this.$("documents").click(); };
+    this.$("documents").onchange = ev => this.addDocuments(ev.currentTarget);
     const imageView = this.$("imageView"), imageStage = this.$("imageStage");
     const isFullscreen = () => this.shadowRoot.fullscreenElement === imageStage;
     const syncFullscreen = () => {
@@ -569,13 +591,13 @@ class EveChatPanel extends HTMLElement {
       this._chat = this._turn = this._receipt = null;
       if (this.$("history").open) this.$("history").close();
       this._conversations = [];
-      this._brainSupported = false;
+      this._brainSupported = false; this._filesSupported = false; this._imagesSupported = false;
       this._brainEnabled = false;
       this.updateBrain();
       this.renderHistory();
       this.cancelDictation();
       this._drafts.clear();
-      this._draftPhotos = [];
+      this._draftPhotos = []; this._draftFiles = [];
       this._assets.clear();
       this._linkCards.clear();
       if (this.$("imageView").open) this.$("imageView").close();
@@ -718,6 +740,22 @@ class EveChatPanel extends HTMLElement {
       };
       tile.append(image,remove);
       return tile;
+    }), ...this._draftFiles.map((file,index) => {
+      const tile = document.createElement("div");
+      tile.className = "draft-file";
+      const label = document.createElement("span");
+      label.textContent = file.filename;
+      label.title = file.filename;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", file.filename + " entfernen");
+      remove.onclick = () => {
+        this._draftFiles = this._draftFiles.filter((_,idx) => idx !== index);
+        this.updatePhotos(); this.controls();
+      };
+      tile.append(label,remove);
+      return tile;
     }));
   }
 
@@ -725,8 +763,8 @@ class EveChatPanel extends HTMLElement {
     const files = Array.from(input.files || []);
     input.value = "";
     if (!files.length) return;
-    if (files.length + this._draftPhotos.length > 4) {
-      this.say("Bis zu vier Bilder pro Nachricht.");
+    if (files.length + this._draftPhotos.length + this._draftFiles.length > 4) {
+      this.say("Bis zu vier Anhänge pro Nachricht.");
       return;
     }
     const chat = this._chat, user = this._user;
@@ -736,6 +774,7 @@ class EveChatPanel extends HTMLElement {
     try {
       const photos = await Promise.all(files.map(preparePhoto));
       if (sameDraft() && photos.every(value => SAFE_PHOTO.test(value))) {
+        if (!this.checkAttachmentSize([...this._draftPhotos,...photos],this._draftFiles)) return;
         this._draftPhotos = [...this._draftPhotos,...photos];
         this.updatePhotos();
       }
@@ -743,6 +782,55 @@ class EveChatPanel extends HTMLElement {
     finally { this._preparing = false; this.controls(); }
   }
 
+  checkAttachmentSize(photos, files) {
+    const total = [...photos,...files.map(file => file.content)].reduce((sum,value) => sum + attachmentBytes(value),0);
+    if (total <= MAX_TOTAL_BYTES) return true;
+    this.say("Anhänge sind zusammen größer als 17 MiB.");
+    return false;
+  }
+  async addDocuments(input) {
+    const files = Array.from(input.files || []);
+    input.value = "";
+    if (!files.length || !this._filesSupported || this._preparing) return;
+    if (files.length + this._draftPhotos.length + this._draftFiles.length > 4) {
+      this.say("Bis zu vier Anhänge pro Nachricht."); return;
+    }
+    const chat = this._chat, user = this._user;
+    const sameDraft = () => this._chat === chat && this._user === user;
+    this._preparing = true; this.controls();
+    try {
+      const prepared = await Promise.all(files.map(prepareFile));
+      if (sameDraft() && this.checkAttachmentSize(this._draftPhotos,[...this._draftFiles,...prepared])) {
+        this._draftFiles = [...this._draftFiles,...prepared]; this.updatePhotos();
+      }
+    } catch (error) { if (sameDraft()) this.say(error.message || "Datei konnte nicht gelesen werden."); }
+    finally { this._preparing = false; this.controls(); }
+  }
+  fileNode(ref) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "file-download";
+    button.textContent = "↓ " + (ref.filename || "Datei herunterladen");
+    const chat = this._chat, user = this._user;
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const file = ref.content ? ref : await this.api("file",{conversation_id:chat,
+          ...(ref.asset_id ? {asset_id:ref.asset_id} : {turn_id:ref.turn_id,index:ref.index})});
+        if (chat !== this._chat || user !== this._user) return;
+        if (!safeFileName(file.filename) || typeof file.content !== "string" ||
+            !/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i.test(file.content) ||
+            attachmentBytes(file.content) > MAX_FILE_BYTES) throw Error("Ungültige Datei");
+        const bytes = Uint8Array.from(atob(file.content.split(",")[1]),c=>c.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}));
+        const a = document.createElement("a");
+        a.href = url; a.download = file.filename; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch { if (chat === this._chat && user === this._user) this.say("Datei konnte nicht heruntergeladen werden."); }
+      finally { button.disabled = false; }
+    };
+    return button;
+  }
   imageNode(ref) {
     const button = document.createElement("button");
     button.type = "button";
@@ -878,7 +966,7 @@ class EveChatPanel extends HTMLElement {
 
   hasLocalChatContent(chatId) {
     const draft = this._drafts.get(chatId);
-    return chatId === this._chat || !!draft?.text?.trim() || !!draft?.photos?.length ||
+    return chatId === this._chat || !!draft?.text?.trim() || !!draft?.photos?.length || !!draft?.files?.length ||
       this._optimistic.some(item => item.chat === chatId);
   }
 
@@ -953,6 +1041,7 @@ class EveChatPanel extends HTMLElement {
   async loadList() {
     const result = await this.api("list");
     this._imagesSupported = result.images_supported === true;
+    this._filesSupported = result.files_supported === true;
     this._dictationSupported = result.dictation_supported === true;
     this._brainSupported = result.avatar_supported === true;
     this._brainSceneSupported = result.avatar_scene_supported === true;
@@ -1061,7 +1150,7 @@ class EveChatPanel extends HTMLElement {
 
   controls() {
     const running = this._turn?.status === "running";
-    const text = this.$("draft").value.trim(), hasPhotos = this._draftPhotos.length > 0;
+    const text = this.$("draft").value.trim(), hasPhotos = this._draftPhotos.length > 0 || this._draftFiles.length > 0;
     this.$("send").hidden = !text && !hasPhotos;
     this.$("send").disabled = !!this._sending || this._preparing || !!this._dictation || (!text && !hasPhotos);
     const mic = this.$("dictate"), recording = this._dictation?.state === "recording";
@@ -1075,7 +1164,9 @@ class EveChatPanel extends HTMLElement {
     this.$("send").title = (this._turn ? "Vormerken" : "Senden") + (desktopShortcut ? " (Return)" : "");
     if (desktopShortcut) this.$("send").setAttribute("aria-keyshortcuts", "Enter");
     else this.$("send").removeAttribute("aria-keyshortcuts");
-    this.$("attach").hidden = !this._imagesSupported;
+    this.$("attach").hidden = !this._imagesSupported && !this._filesSupported;
+    this.$("photoPick").hidden = this.$("photoCamera").hidden = !this._imagesSupported;
+    this.$("filePick").hidden = !this._filesSupported;
     this.$("attach").disabled = !!this._sending || this._preparing;
     this.$("direct").hidden = !running || hasPhotos;
     this.$("direct").disabled = !!this._sending || !!this._dictation || !text;
@@ -1092,12 +1183,13 @@ class EveChatPanel extends HTMLElement {
     const displayed = [...(this._messages || [])];
     for (const item of this._optimistic || []) {
       if (item.chat === this._chat && !displayed.some(old => old.turn_id === item.turn && old.role === "user" && old.content === item.content))
-        displayed.push({role:"user", content:item.content, turn_id:item.turn, queued:item.queued, images:item.images, created_at:item.createdAt});
+        displayed.push({role:"user", content:item.content, turn_id:item.turn, queued:item.queued, images:item.images, files:item.files, created_at:item.createdAt});
     }
     const turn = this._turn;
-    if ((turn?.input || turn?.image_count) && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "user"))
+    if ((turn?.input || turn?.image_count || turn?.file_count) && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "user"))
       displayed.push({role:"user", content:turn.input, queued:turn.status === "queued",
-        images:Array.from({length:turn.image_count || 0}, (_,index) => ({turn_id:turn.turn_id,index}))});
+        images:Array.from({length:turn.image_count || 0}, (_,index) => ({turn_id:turn.turn_id,index})),
+        files:Array.from({length:turn.file_count || 0}, (_,index) => ({turn_id:turn.turn_id,index}))});
     if (turn?.answer && !displayed.some(old => old.turn_id === turn.turn_id && old.role === "assistant"))
       displayed.push({role:"assistant", content:turn.answer});
     let previousDay;
@@ -1125,6 +1217,12 @@ class EveChatPanel extends HTMLElement {
         images.className = "message-images";
         images.append(...row.images.map(ref => this.imageNode(ref)));
         line.append(images);
+      }
+      if (row.files?.length) {
+        const files = document.createElement("div");
+        files.className = "message-files";
+        files.append(...row.files.map(ref => this.fileNode(ref)));
+        line.append(files);
       }
       if (row.role === "assistant") {
         line.classList.add("formatted");
@@ -1170,13 +1268,14 @@ class EveChatPanel extends HTMLElement {
 
   async openChat(id, {keepDraft = true} = {}) {
     const generation = ++this._generation;
-    if (keepDraft && this._chat !== id) this._drafts.set(this._chat, {text:this.$("draft").value,photos:this._draftPhotos});
+    if (keepDraft && this._chat !== id) this._drafts.set(this._chat, {text:this.$("draft").value,photos:this._draftPhotos,files:this._draftFiles});
     if (this._chat !== id) {
       this.cancelDictation();
       this._linkCards.clear();
       const draft = this._drafts.get(id);
       this.$("draft").value = draft?.text || "";
       this._draftPhotos = draft?.photos || [];
+      this._draftFiles = draft?.files || [];
       this.updatePhotos();
     }
     this._chat = id;
@@ -1225,8 +1324,8 @@ class EveChatPanel extends HTMLElement {
   }
 
   async send(direct) {
-    const text = this.$("draft").value.trim(), photos = this._draftPhotos;
-    if ((!text && !photos.length) || this._sending || this._preparing || this._dictation) return;
+    const text = this.$("draft").value.trim(), photos = this._draftPhotos, files = this._draftFiles;
+    if ((!text && !photos.length && !files.length) || this._sending || this._preparing || this._dictation) return;
     this._sending = true;
     this.controls();
     const createdAt = new Date().toISOString();
@@ -1237,17 +1336,18 @@ class EveChatPanel extends HTMLElement {
         await this.loadList();
       }
       const conversation_id = this._chat;
-      const turn_id = direct && !photos.length && this._turn?.status === "running" ? this._turn.turn_id : undefined;
-      const fingerprint = JSON.stringify([conversation_id, text, turn_id, photos]);
+      const turn_id = direct && !photos.length && !files.length && this._turn?.status === "running" ? this._turn.turn_id : undefined;
+      const fingerprint = JSON.stringify([conversation_id, text, turn_id, photos, files]);
       const request_id = this._receipt?.key === fingerprint ? this._receipt.id : requestId();
       this._receipt = {key:fingerprint, id:request_id};
       const response = await this.api("send", {conversation_id,text,request_id,
-        ...(turn_id ? {turn_id} : {}), ...(photos.length ? {images:photos} : {})});
+        ...(turn_id ? {turn_id} : {}), ...(photos.length ? {images:photos} : {}), ...(files.length ? {files} : {})});
       this._receipt = null;
       if (this.$("draft").value.trim() === text) this.$("draft").value = "";
       this._draftPhotos = this._draftPhotos.filter(photo => !photos.includes(photo));
+      this._draftFiles = this._draftFiles.filter(file => !files.includes(file));
       this.updatePhotos();
-      this._optimistic.push({chat:conversation_id,turn:response.turn_id,content:text,images:photos,createdAt,queued:response.status==="queued"});
+      this._optimistic.push({chat:conversation_id,turn:response.turn_id,content:text,images:photos,files,createdAt,queued:response.status==="queued"});
       if (response.joined) {
         this.say("Nachricht an den laufenden Turn ergänzt.");
       } else if (response.status === "queued" && this._turn?.status === "running") {
